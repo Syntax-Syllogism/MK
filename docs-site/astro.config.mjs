@@ -27,6 +27,12 @@ export default defineConfig({
         toolSlug: 'mk',
         publicRepo: 'Syntax-Syllogism/MK',
         accent: 'pink',
+        llmsTxt: {
+          summary:
+            'MK is a localhost Kanban board that uses your filesystem as its database: each task is a plain Markdown file.',
+          intro:
+            'Agents editing tasks can start with "Task files" for the frontmatter fields MK reads, and "Command line" for the mk command.',
+        },
       }),
       sidebar: [
         {
