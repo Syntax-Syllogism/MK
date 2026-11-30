@@ -15,8 +15,18 @@ that work with Git and any editor.
 
 ## Install
 
-MK is a single Go binary with no runtime dependencies. Requires Go 1.26 or
-newer.
+MK is a single binary with no runtime dependencies.
+
+### Download a release
+
+Each [release](https://github.com/Syntax-Syllogism/MK/releases/latest) lists
+prebuilt archives for macOS, Linux, and Windows, on x86_64 and arm64, with a
+`checksums.txt` to verify them. Extract the archive for your platform and move
+`mk` (or `mk.exe` on Windows) somewhere on your `PATH`.
+
+### Build from source
+
+Requires Go 1.26 or newer.
 
 ```bash
 go build -o mk .

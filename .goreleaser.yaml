@@ -70,3 +70,18 @@ release:
     name: mk
   draft: false
   prerelease: auto
+  footer: |
+    ## Downloads
+
+    | Platform | Architecture | Download |
+    | --- | --- | --- |
+    | macOS | Apple Silicon (arm64) | [mk_{{ .Version }}_Darwin_arm64.tar.gz](https://github.com/Syntax-Syllogism/MK/releases/download/{{ .Tag }}/mk_{{ .Version }}_Darwin_arm64.tar.gz) |
+    | macOS | Intel (x86_64) | [mk_{{ .Version }}_Darwin_x86_64.tar.gz](https://github.com/Syntax-Syllogism/MK/releases/download/{{ .Tag }}/mk_{{ .Version }}_Darwin_x86_64.tar.gz) |
+    | Linux | x86_64 | [mk_{{ .Version }}_Linux_x86_64.tar.gz](https://github.com/Syntax-Syllogism/MK/releases/download/{{ .Tag }}/mk_{{ .Version }}_Linux_x86_64.tar.gz) |
+    | Linux | arm64 | [mk_{{ .Version }}_Linux_arm64.tar.gz](https://github.com/Syntax-Syllogism/MK/releases/download/{{ .Tag }}/mk_{{ .Version }}_Linux_arm64.tar.gz) |
+    | Windows | x86_64 | [mk_{{ .Version }}_Windows_x86_64.zip](https://github.com/Syntax-Syllogism/MK/releases/download/{{ .Tag }}/mk_{{ .Version }}_Windows_x86_64.zip) |
+    | Windows | arm64 | [mk_{{ .Version }}_Windows_arm64.zip](https://github.com/Syntax-Syllogism/MK/releases/download/{{ .Tag }}/mk_{{ .Version }}_Windows_arm64.zip) |
+
+    Verify downloads against [checksums.txt](https://github.com/Syntax-Syllogism/MK/releases/download/{{ .Tag }}/checksums.txt).
+    Each archive holds the `mk` binary and the README. Extract it and put `mk` (`mk.exe` on Windows) on your `PATH`.
+    Setup guide: <https://syntax-syllogism.com/mk/docs/getting-started/>
