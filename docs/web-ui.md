@@ -55,7 +55,11 @@ Click the `×` on a tag to remove it. Tag changes save at once.
 `status` and `order` cannot be edited in the modal. Drag the card to change them.
 
 Close the modal with the `close()` button, the Escape key, or a click outside the
-card. The `copy path to file` button copies the card's file path.
+card. Closing saves pending edits and keeps the editor open if a save fails.
+If the file changes on disk, an open card refreshes automatically while the
+editor is clean. If you have unsaved edits, MK keeps your draft visible and
+prompts you to copy it before discarding it and reopening the card. The
+`copy path to file` button copies the card's file path.
 
 ## Dependencies
 
@@ -92,7 +96,7 @@ A task is a CONFLICT card when its file contains unresolved Git conflict
 markers: the start, separator, and end lines that Git writes into a file after a
 failed merge or rebase. CONFLICT always renders first.
 
-Conflict cards cannot be dragged. To fix one:
+Conflict cards are read-only and cannot be dragged. To fix one:
 
 1. Open the file in your editor.
 2. Resolve the conflict the way you normally would, and remove the markers.

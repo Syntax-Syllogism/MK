@@ -55,5 +55,5 @@ Only the archive folder's top level is checked, without parsing its files.
 Changes made solely inside the archive folder appear after `r` or another
 board rescan.
 
-The web board still marks archived dependencies as missing; matching its
-behavior to the terminal board is a follow-up.
+The web board labels archived dependencies as `(archived)` and disables their
+buttons. Both boards display a cycle warning for cards in a dependency cycle.

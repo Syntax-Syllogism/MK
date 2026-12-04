@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"path/filepath"
 
 	"github.com/Syntax-Syllogism/mk/internal/board"
 	"github.com/Syntax-Syllogism/mk/internal/tui"
@@ -27,7 +26,7 @@ func runTUI(args []string) error {
 		return fmt.Errorf("mk tui: unexpected argument %q", fs.Arg(0))
 	}
 	logs := tui.NewLogSink()
-	store, err := board.Open(*dir, board.Options{CachePath: filepath.Join(".kanban", "board.json"), Logf: logs.Logf})
+	store, err := board.Open(*dir, board.Options{Logf: logs.Logf})
 	if err != nil {
 		return err
 	}

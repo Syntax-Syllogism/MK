@@ -143,37 +143,11 @@ func groupBindings(group string) []key.Binding {
 	return result
 }
 func (m *Model) helpGroup() string {
-	if m.filterFind != nil {
-		return "Chip find"
+	context := m.activeInput()
+	if context == inputHelp {
+		context = m.inputForMode(m.overlayMode)
 	}
-	if m.palette != nil {
-		return "Palette"
-	}
-	if m.preview.find != nil {
-		return "Preview find"
-	}
-	if m.tags != nil {
-		return "Tag popup"
-	}
-	if m.grab != nil {
-		return "Grab"
-	}
-	if m.search != nil {
-		return "Search"
-	}
-	current := m.mode
-	if current == modeHelp {
-		current = m.overlayMode
-	}
-	switch current {
-	case modeTable:
-		return "Table"
-	case modePreview:
-		return "Preview"
-	case modeFilter:
-		return "Filter panel"
-	}
-	return "Board"
+	return string(context)
 }
 func renderHelp(group string) string {
 	lines := []string{group}

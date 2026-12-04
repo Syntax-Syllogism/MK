@@ -8,7 +8,7 @@ import (
 
 func TestLoadConfigBootstrapsFromDiscoveredStatuses(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	// Filename order: a_todo.md, b_progress.md, c_done.md, d_dup.md
 	writeTaskFile(t, dir, "a_todo.md", "---\nstatus: TODO\n---\nbody")
 	writeTaskFile(t, dir, "b_progress.md", "---\nstatus: IN PROGRESS\n---\nbody")
@@ -39,7 +39,7 @@ func TestLoadConfigBootstrapsFromDiscoveredStatuses(t *testing.T) {
 
 func TestBootstrapConfigExcludesConflict(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	writeTaskFile(t, dir, "a_todo.md", "---\nstatus: TODO\n---\nbody")
 	writeTaskFile(t, dir, "b_conflict.md", "<<<<<<< HEAD\nstuff\n=======\nother\n>>>>>>> branch")
 	writeTaskFile(t, dir, "c_done.md", "---\nstatus: DONE\n---\nbody")
@@ -63,7 +63,7 @@ func TestBootstrapConfigExcludesConflict(t *testing.T) {
 
 func TestLoadConfigKeepsCurrentColumnsWhenNewFileIsEmpty(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	writeTaskFile(t, dir, ConfigFileName, "columns:\n  - REVIEW\n  - BLOCKED\n  - DONE\n")
 	writeTaskFile(t, dir, "a_todo.md", "---\nstatus: TODO\n---\nbody")
 
@@ -96,7 +96,7 @@ func TestLoadConfigKeepsCurrentColumnsWhenNewFileIsEmpty(t *testing.T) {
 
 func TestLoadConfigDoesNotClobberOnTransientAbsence(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	writeTaskFile(t, dir, ConfigFileName, "columns:\n  - REVIEW\n  - BLOCKED\n  - DONE\n")
 	writeTaskFile(t, dir, "a_todo.md", "---\nstatus: TODO\n---\nbody")
 
@@ -135,7 +135,7 @@ func TestLoadConfigDoesNotClobberOnTransientAbsence(t *testing.T) {
 
 func TestLoadConfigBootstrapsDefaultOnEmptyDocs(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 
 	if err := store.Scan(); err != nil {
 		t.Fatalf("scanDocs error: %v", err)
@@ -156,7 +156,7 @@ func TestLoadConfigBootstrapsDefaultOnEmptyDocs(t *testing.T) {
 
 func TestLoadConfigPreservesExistingOrder(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	writeTaskFile(t, dir, ConfigFileName, "columns:\n  - REVIEW\n  - BLOCKED\n  - DONE\n")
 
 	if err := store.Scan(); err != nil {
@@ -175,7 +175,7 @@ func TestLoadConfigPreservesExistingOrder(t *testing.T) {
 
 func TestLoadConfigRejectsReservedColumnNames(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	writeTaskFile(t, dir, ConfigFileName, "columns:\n  - TODO\n  - CONFLICT\n  - OTHER\n  - DONE\n")
 
 	if err := store.Scan(); err != nil {
@@ -194,7 +194,7 @@ func TestLoadConfigRejectsReservedColumnNames(t *testing.T) {
 
 func TestLoadConfigUsesDefaultsWhenInitialConfigHasNoUsableColumns(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	writeTaskFile(t, dir, ConfigFileName, "columns:\n  - CONFLICT\n  - OTHER\n")
 
 	if err := store.ReloadConfig(); err != nil {
@@ -209,7 +209,7 @@ func TestLoadConfigUsesDefaultsWhenInitialConfigHasNoUsableColumns(t *testing.T)
 
 func TestLoadConfigDeduplicatesColumns(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	writeTaskFile(t, dir, ConfigFileName, "columns:\n  - TODO\n  - TODO\n  - DONE\n  - TODO\n")
 	if err := store.ReloadConfig(); err != nil {
 		t.Fatalf("loadConfig error: %v", err)

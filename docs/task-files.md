@@ -6,8 +6,7 @@ description: The frontmatter fields MK reads, how file names become card titles,
 # Task files
 
 A task is a Markdown file in the task folder. MK reads the top-level `.md` files
-in that folder. Subfolders are ignored, and so are files whose names do not end
-in lowercase `.md`.
+in that folder. MK skips subfolders, symlinks, and names without a lowercase `.md` extension.
 
 A task starts with a YAML frontmatter block, followed by a Markdown body:
 
@@ -36,8 +35,13 @@ Task description goes here...
 | `depends_on` | No | List of slugs | Other tasks this one depends on. A slug is a file name without `.md`. See [Dependencies](dependencies.md). |
 | `order` | No | Number | Position within the column. MK writes it when you drag a card. Don't write it by hand. |
 
-Other keys are kept as they are. MK does not use them, but it preserves them when
-it writes the file.
+MK opens and closes frontmatter with standalone `---` lines. Files can use LF or
+CRLF line endings and an optional UTF-8 byte order mark. A `---` inside a YAML
+value or comment stays part of that value or comment.
+
+When MK changes `status`, `order`, or `tags`, it retains the other YAML keys,
+their order, comments, and scalar styles. The YAML encoder can adjust whitespace
+and indentation. A metadata-only edit keeps the Markdown body byte-for-byte.
 
 ## Card titles
 
@@ -54,7 +58,7 @@ task's file name or ID.
 A card may appear outside your configured columns. There are three cases:
 
 - **CONFLICT**: the file contains Git conflict markers. Resolve the conflict in
-  the file.
+  the file before saving edits from MK.
 - **OTHER**: the status is missing or matches no column. Set a valid status.
 - **Parse error**: the frontmatter is not valid YAML, or a field has the wrong
   type, such as `order: soon`. Fix the YAML by hand.

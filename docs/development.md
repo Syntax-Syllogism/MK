@@ -24,9 +24,9 @@ Without `-dir`, MK uses `docs/`. This repository stores its own documentation
 in `docs/`, so use a scratch task folder while you develop. Otherwise MK will
 show these pages as cards.
 
-There is no frontend build step. `index.html` holds the web board's CSS and
-JavaScript, and [`main.go`](https://github.com/Syntax-Syllogism/MK/blob/master/main.go)
-embeds it at compile time. Restart `go run .` after you edit it. Only task files
+There is no frontend build step. [`main.go`](https://github.com/Syntax-Syllogism/MK/blob/master/main.go)
+embeds the page and its script at compile time. Restart `go run .` after you
+edit either file. Only task files
 and `.kanban.yml` are watched live.
 
 `main.go` declares the `version`, `commit`, and `date` variables that GoReleaser
@@ -77,10 +77,18 @@ rendering change, regenerate them and review the diff:
 UPDATE_GOLDEN=1 go test ./internal/tui -run TestSampleScreens
 ```
 
-Run `go test -race ./internal/...` when you change the store or the TUI's
+Run `go test -race ./...` when you change the store or the TUI's
 concurrency.
 
-There is no frontend test harness. Test the web board by hand, as described below.
+The JavaScript tests exercise Markdown, filters, modal saves and reloads, and
+drag request construction using Node's built-in test runner.
+
+```bash
+node --test board.test.cjs
+```
+
+CI runs them on Linux. For browser rendering and native drag interactions, use
+the smoke test below.
 
 ## Manual smoke testing
 
@@ -115,7 +123,7 @@ Change `test-work-items/` only to add or change a QA scenario on purpose.
 - `tui.go` and `internal/tui/`: the terminal flags and the terminal board.
 - `internal/board/`: the shared task store, file writes, config, watching, and
   view helpers. See [Board store](board-store.md).
-- `index.html`: the web board, in one file.
+- `index.html` and `board.js` hold the web board, and `board.test.cjs` tests its script.
 - `docs/`: this documentation. It is also the site source for
   [the docs site](docs-site.md).
 - `docs-site/`: the Astro project that builds the docs site. It only renders

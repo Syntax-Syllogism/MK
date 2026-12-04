@@ -84,15 +84,10 @@ func TestApplyUnsetWithoutFrontmatter(t *testing.T) {
 		t.Fatalf("result=%q, err=%v", data, err)
 	}
 }
-func TestApplyEmptyTagsRefreshesSnapshotWithoutCacheWrite(t *testing.T) {
+func TestApplyEmptyTagsRefreshesSnapshot(t *testing.T) {
 	dir := t.TempDir()
-	cache := filepath.Join(t.TempDir(), "cache.json")
 	writeTaskFile(t, dir, "card.md", "---\nstatus: TODO\ntags: [urgent]\n---\nbody")
-	s, err := Open(dir, Options{CachePath: cache})
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(cache)
+	s, err := Open(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,15 +102,84 @@ func TestApplyEmptyTagsRefreshesSnapshotWithoutCacheWrite(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "tags: []") {
 		t.Fatalf("missing empty tags: %s, %v", data, err)
 	}
-	after, err := os.ReadFile(cache)
-	if err != nil || string(before) != string(after) {
-		t.Fatal("Apply rewrote cache")
-	}
 }
 func TestApplyWrapsIOErrors(t *testing.T) {
 	s := testStore(t)
 	err := s.Apply(UpdateRequest{File: "absent.md", Status: "TODO"})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("not wrapped: %v", err)
+	}
+}
+
+func TestGuardRejectsChangedAndConflictedFiles(t *testing.T) {
+	s := testStore(t)
+	path := filepath.Join(s.Dir(), "card.md")
+	original := "---\nstatus: TODO\n---\n\n# Original\n"
+	writeTaskFile(t, s.Dir(), "card.md", original)
+	if err := s.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	hash := s.Snapshot().Tasks[0].Hash
+	conflict := original + "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> branch\n"
+	writeTaskFile(t, s.Dir(), "card.md", conflict)
+	for _, tc := range []struct {
+		hash *[32]byte
+		want error
+	}{{&hash, ErrChanged}, {nil, ErrConflictFile}} {
+		if err := s.Apply(UpdateRequest{File: "card.md", Status: "DONE", ExpectedHash: tc.hash}); !errors.Is(err, tc.want) {
+			t.Fatalf("apply: got %v, want %v", err, tc.want)
+		}
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != conflict {
+		t.Fatalf("rejected update modified the file: %q, %v", got, err)
+	}
+}
+
+func TestFrontmatterGoldenRoundTrip(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n"} {
+		s := testStore(t)
+		first := "---\n# --- meta ---\nepic: a---b\nstatus: 'TODO' # progress\nwhen: 2026-12-04\ntags: [initial, other] # labels\nnotes: |\n    ---\n    indented text\n---\n\n# Body\n\n---\n"
+		original := utf8BOM + strings.ReplaceAll(first, "\n", newline)
+		writeTaskFile(t, s.Dir(), "card.md", original)
+		path := filepath.Join(s.Dir(), "card.md")
+		task, err := ParseTask(path)
+		if err != nil || task.Epic != "a---b" || task.Heading != "Body" || task.Status != "TODO" {
+			t.Fatalf("parse task: %+v, %v", task, err)
+		}
+		keys, err := FrontmatterKeys(path)
+		if err != nil || keys["when"].Value != "2026-12-04" {
+			t.Fatalf("frontmatter keys: %v, %v", keys, err)
+		}
+
+		hashes, err := s.ApplyBatchWithHashes([]UpdateRequest{{File: "card.md", Status: "DONE", Tags: []string{"finished", "other"}, ExpectedHash: &task.Hash}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.NewReplacer("'TODO'", "'DONE'", "[initial, other]", "[finished, other]").Replace(original)
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Fatalf("round trip: got %q (%v), want %q", got, err, want)
+		}
+		if err := s.Apply(UpdateRequest{File: "card.md", Restore: []byte(original), ExpectedHash: &hashes[0]}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = os.ReadFile(path)
+		if err != nil || string(got) != original {
+			t.Fatalf("restore: %q, %v", got, err)
+		}
+	}
+}
+
+func TestFrontmatterOnlyRecognizesDelimiterLines(t *testing.T) {
+	for _, input := range []string{
+		"---note\nstatus: TODO\n---\nbody",
+		"---\nstatus: TODO\n---more\nbody",
+		"---\nstatus: TODO\n ---\nbody",
+	} {
+		task := parseTask("card.md", []byte(input))
+		if task.RawBody != input || task.Status != "" {
+			t.Fatalf("misread %q as frontmatter: %+v", input, task)
+		}
 	}
 }

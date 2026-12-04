@@ -1,6 +1,6 @@
 ---
 title: Using MK with Git
-description: Decide what to commit, ignore MK's cache, and resolve a merge conflict in a task file.
+description: Decide what to commit and resolve merge conflicts in task files.
 ---
 
 # Using MK with Git
@@ -15,23 +15,15 @@ Commit these files in your task folder:
 - The task files, such as `docs/*.md`.
 - `.kanban.yml`, which sets the board columns. See [Columns](columns.md).
 
-Ignore MK's cache. MK writes `.kanban/board.json` in the directory it was started
-from. It is rebuilt on every scan and is not the source of any task. Add this to
-`.gitignore`:
-
-```text
-.kanban/
-```
-
-When you drag a card, MK changes the `status:` and `order:` lines in the task's
-file. A `git diff` shows those as ordinary text changes, so a move is easy to
-review and easy to revert.
+Moving a card updates `status` and `order`. A drop after an unordered card can
+also assign order values to other cards in that column. The Markdown body, YAML
+key order, and comments are preserved. YAML whitespace can change when MK
+rewrites metadata.
 
 ## Resolve a conflict in a task file
 
 When two branches change the same task, a merge or rebase can leave Git conflict
-markers in the file. MK shows that card in the **CONFLICT** column and does not
-allow it to be dragged.
+markers in the file. MK shows that card in the **CONFLICT** column and disables moves and edits until you resolve the file.
 
 To resolve it:
 

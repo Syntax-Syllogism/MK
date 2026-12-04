@@ -44,6 +44,9 @@ mk tui           # terminal board
 mk -dir my-tasks # use another task folder
 ```
 
+The browser board listens on `127.0.0.1` by default. Use `mk -host <address>`
+with a specific address or hostname to share the board on a trusted network.
+
 The first run creates `.kanban.yml` if it is missing. Each task file starts
 with a YAML frontmatter block:
 
@@ -70,3 +73,7 @@ Full guides and the command reference are on the docs site:
 
 To work on MK itself, see [Development and smoke testing](docs/development.md).
 The documentation source is in [`docs/`](docs/README.md).
+
+## License
+
+MK is available under the [MIT License](LICENSE).

@@ -16,35 +16,31 @@ archive move, which renames an unchanged file; see [Archive moves](#archive-move
 
 ## Opening and reading
 
-`board.Open(dir, board.Options{CachePath: ..., Logf: ...})` resolves an absolute
+`board.Open(dir, board.Options{Logf: ...})` resolves an absolute
 task directory, creates it if needed, scans tasks, bootstraps an absent
 `.kanban.yml`, and loads columns. Directory resolution/creation errors are
 returned. Initial scan/bootstrap/config errors are logged and opening continues.
 Malformed YAML on initial config load can therefore leave columns empty; on a
 later failed reload the previous columns remain.
 
-An empty `CachePath` disables cache writes. A relative path is resolved against
-the process working directory, not the task directory. The web server explicitly
-uses `.kanban/board.json`. `Logf` receives warnings; nil falls back to `log.Printf`.
-The cache is write-only derived output, never the source of task state.
+`Logf` receives warnings. Nil falls back to `log.Printf`.
 
 `Store.Dir()` returns the absolute directory. `Store.Snapshot()` returns
 independent copies of columns, tasks, tags, dependencies, order pointers, and
 archived filenames. Consumers can modify them without changing the store. `Scan`, `ReloadConfig`,
 and `Apply` serialize their I/O; a separate read/write lock protects state.
 
-`Scan()` reads top-level `.md` files in filename order. Unreadable files are
-logged and skipped; malformed typed frontmatter produces a task with `ParseError`
-and its real body, so the card remains visible. `ParseTask(path)` can also be
-used directly. Conflict detection takes precedence over YAML parsing. After
-replacing the in-memory tasks, a scan writes the configured cache, if enabled.
-Cache failures are returned even though the in-memory scan has completed.
+`Scan()` reads regular top-level `.md` files in filename order. Unreadable
+files are logged and skipped. Malformed typed frontmatter produces a task with
+`ParseError` and its real body, so the card remains visible. `ParseTask(path)`
+can also be used directly. Conflict detection takes precedence over YAML parsing.
+Each task carries the SHA-256 hash of the same bytes used to parse it.
 
 `Scan()` also lists top-level `.md` names in the archive folder into
 `Snapshot.Archived`, without parsing them. `ArchiveDir()` returns the configured
 `archive_dir`, or `archive` when unset. A missing archive folder is empty. If
 the archive path has a symlink or a non-directory component, `Scan` returns an
-error but still publishes and caches the top-level tasks. Archive read errors
+error but still publishes the top-level tasks. Archive read errors
 behave the same way; archived names are unavailable for that scan. `Open` logs
 the error and continues with the scanned tasks.
 
@@ -56,10 +52,12 @@ missing or empty/unusable columns retain previous columns, or use
 ## Writes
 
 `Store.Apply(board.UpdateRequest{...})` reads an existing file, changes its
-frontmatter/body, writes it, and re-parses that file into the store immediately.
-It does not update the cache or invoke a watcher callback; a later watcher scan
-refreshes the cache and notifies consumers. `TaskPath(file)` rejects empty names
-and paths whose basename differs from the input; callers use filenames.
+frontmatter or body, and parses the replacement into the store immediately. It
+rejects files with Git conflict markers and non-regular files, including
+symlinks. Task replacements, batch rollback, and config bootstrap stage a
+temporary file in the same directory, preserve existing permission bits, sync,
+and rename. The watcher notifies consumers after a later scan.
+`TaskPath(file)` accepts a single filename in the task directory.
 
 | Field | Meaning |
 | --- | --- |
@@ -69,29 +67,29 @@ and paths whose basename differs from the input; callers use filenames.
 | `Order *float64` | Nil preserves order; a pointer sets it |
 | `Tags []string` | Nil preserves tags; an empty non-nil slice writes `tags: []` |
 | `Unset []string` | Deletes only `status`, `order`, or `tags`; setting and unsetting the same key is rejected |
-| `ExpectedHash *[32]byte` | Rejects the write with `ErrChanged` unless the current bytes match (TUI-only; not exposed by HTTP) |
+| `ExpectedHash *[32]byte` | Rejects the write with `ErrChanged` unless the current bytes match |
 | `Restore []byte` | TUI-only exact-byte undo; see the paragraph below (not exposed by HTTP) |
 
-An unset-only request on a file without frontmatter preserves its bytes and
-does not add a YAML block. Frontmatter writes use a generic map, preserving
-unrelated keys while reserializing YAML; comments and original formatting are
-not preserved. A syntactically invalid frontmatter map is rejected. Typed
-parse errors are not a blanket write guard in `Apply`; the web UI makes these
-cards read-only. See [task-file rules](task-files.md) for task semantics.
+An unset-only request preserves the bytes of a file without frontmatter.
+Frontmatter updates edit a YAML node tree
+so key order, comments, and scalar styles carry through serialization. Body-only
+updates retain the frontmatter bytes. Invalid YAML mappings are rejected. The
+web UI makes cards with typed parse errors read-only.
+See [task-file rules](task-files.md) for task semantics.
 
 Callers can use `errors.Is` with `ErrMissingFile`, `ErrInvalidFile`,
 `ErrInvalidUnset`, `ErrConflictStatus`, `ErrOtherStatus`, `ErrNothingToUpdate`,
-`ErrInvalidFrontmatter`, `ErrChanged`, `ErrInvalidRestore`, and the defensive
-`ErrEmptyClobber` sentinel. Read, write, and re-parse I/O errors are wrapped with
-operation/path context.
+`ErrInvalidFrontmatter`, `ErrChanged`, `ErrConflictFile`, `ErrInvalidRestore`,
+and `ErrEmptyClobber`. Read and write errors include operation and path context.
 
-`ApplyBatch` serializes all updates for one TUI action and rolls back completed
-writes if a later request fails. `ApplyBatchWithHashes` also returns hashes of
+`ApplyBatch` serializes related updates and rolls back completed writes if a
+later request fails. Rollback checks the bytes written by the batch before
+restoring each file. `ApplyBatchWithHashes` also returns hashes of
 the exact bytes written in request order, so the TUI can record undo without a
 post-write disk read. `ExpectedHash` verifies the current bytes under
 the store I/O lock. TUI-only `Restore` restores exact original bytes for undo;
 it requires `ExpectedHash` and rejects changes to the body or frontmatter keys
-other than status/order/tags. These fields are not exposed by HTTP.
+other than status/order/tags. The HTTP API exposes `ExpectedHash`.
 `FrontmatterKeys(path)` returns top-level YAML nodes using `ParseTask`'s delimiter
 rules, retaining the distinction between missing keys and explicit empty values.
 
@@ -111,8 +109,7 @@ do not change file content, so `Restore` and `ExpectedHash` are not involved.
   archive path is refused.
 - A destination that already exists returns `name taken`. The check is a stat
   followed by `os.Rename`, so an external writer can still race it.
-- Neither call updates the in-memory tasks or the cache. Callers run `Scan`
-  afterwards.
+- Callers run `Scan` afterwards to update the in-memory tasks.
 
 ## Watching
 
@@ -129,12 +126,11 @@ runtime watcher errors are logged.
 
 ## View helpers
 
-These helpers operate on snapshots/tasks without changing files. The web
-frontend still implements its own ordering/filter/dependency presentation in
-JavaScript; the Go helpers are available for additional consumers.
+These helpers operate on snapshots and tasks. Both frontends use the Go
+ordering and dependency analysis. The browser applies its own filters.
 
-- `ByOrder` sorts ascending with nil order last, then filenames using byte
-  comparison (which can differ from JavaScript `localeCompare`). `ComputeOrder`
+- `ByOrder` sorts ascending with nil order last, then compares filenames by
+  byte order. `ComputeOrder`
   averages two neighbours, steps one past a sole neighbour, or returns 1.
 - `DropOrder` expects the full target column, already sorted by `ByOrder` and
   excluding the moving card. Pass the visible card below the drop as
@@ -168,24 +164,15 @@ JavaScript; the Go helpers are available for additional consumers.
 The web adapter is in `serve.go`. The endpoints are documented in the
 [HTTP API](http-api.md) reference.
 
-Each `server` owns a store and its SSE clients; no board/config/client state is
-package-global. `/api/board` serves `{columns, tasks, docsDir, archived}` from a
-snapshot. `archived` carries the archive-folder filenames. The web board does not
-use it yet, so archived dependencies still show as missing there.
-`POST /api/update` decodes `file`, `content`, `status`, `order`, and `tags` into
-`UpdateRequest`; `unset` is not exposed by HTTP.
+Each server owns its store and SSE clients. `/api/board` serves task hashes
+and dependency states from the same snapshot. Archived dependencies are
+included in that analysis. `/api/update` accepts a hash as `expectedHash` and
+returns 409 when the file has changed or contains Git conflict markers.
+`/api/drop` delegates to `Store.Move`. It validates the destination and
+visible neighbour, calculates the order with `DropOrder` against the full
+column, and applies the move and any tail renumbering in one batch.
 
-| Error/condition | HTTP status |
-| --- | --- |
-| Non-POST update | 405 |
-| JSON decoding error | 400 |
-| Missing/invalid filename, reserved status, nothing to update | 400 |
-| Empty-clobber guard | 409 |
-| Invalid frontmatter or other error | 500 |
-| Successful update | 200 |
-
-Error response text comes from `err.Error()`. The watcher callback broadcasts
-`update` to `/api/events` clients. Each client has a one-message buffer;
+The watcher callback broadcasts `update` to `/api/events` clients. Each client has a one-message buffer;
 nonblocking broadcasts coalesce duplicate notifications so a slow browser
 cannot stall the watcher. Browsers fetch the latest board after notification.
 Watcher termination is monitored alongside the HTTP server and causes

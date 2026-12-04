@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"mime"
 	"net"
 	"net/http"
-	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/Syntax-Syllogism/mk/internal/board"
@@ -22,6 +26,7 @@ type server struct {
 
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("mk", flag.ExitOnError)
+	hostFlag := fs.String("host", "127.0.0.1", "IP address or hostname to listen on")
 	portFlag := fs.Int("port", 0, "port to listen on (default: 8080 or next available)")
 	dirFlag := fs.String("dir", "docs", "directory containing markdown tasks")
 	versionFlag := fs.Bool("version", false, "print version information and exit")
@@ -32,7 +37,11 @@ func runServe(args []string) error {
 		fmt.Printf("mk %s (commit %s, built %s)\n", version, commit, date)
 		return nil
 	}
-	store, err := board.Open(*dirFlag, board.Options{CachePath: filepath.Join(".kanban", "board.json")})
+	host := strings.TrimPrefix(strings.TrimSuffix(*hostFlag, "]"), "[")
+	if ip := net.ParseIP(host); host == "" || host == "*" || (ip != nil && ip.IsUnspecified()) {
+		return errors.New("-host requires a specific address or hostname")
+	}
+	store, err := board.Open(*dirFlag, board.Options{})
 	if err != nil {
 		return err
 	}
@@ -45,20 +54,17 @@ func runServe(args []string) error {
 	if startPort == 0 {
 		startPort = 8080
 	}
-	listener, err := findListener(startPort)
+	listener, err := findListener(host, startPort)
 	if err != nil {
 		return fmt.Errorf("Could not find an available port: %w", err)
 	}
 	defer listener.Close()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/board", srv.handleBoard)
-	mux.HandleFunc("/api/update", srv.handleUpdate)
-	mux.HandleFunc("/api/events", srv.handleEvents)
-	mux.HandleFunc("/", serveIndex)
-	fmt.Printf("MK // Kanban starting on http://localhost:%d\n", listener.Addr().(*net.TCPAddr).Port)
+	port := listener.Addr().(*net.TCPAddr).Port
+	address := net.JoinHostPort(host, strconv.Itoa(port))
+	fmt.Printf("MK // Kanban starting on http://%s\n", address)
 	fmt.Printf("Watching directory: %s\n", *dirFlag)
 	serveResult := make(chan error, 1)
-	go func() { serveResult <- http.Serve(listener, mux) }()
+	go func() { serveResult <- http.Serve(listener, srv.handler(host, port)) }()
 	select {
 	case err := <-watchResult:
 		if err != nil {
@@ -69,9 +75,9 @@ func runServe(args []string) error {
 		return err
 	}
 }
-func findListener(startPort int) (net.Listener, error) {
+func findListener(host string, startPort int) (net.Listener, error) {
 	for port := startPort; port < startPort+100; port++ {
-		l, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		l, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 		if err == nil {
 			return l, nil
 		}
@@ -79,39 +85,156 @@ func findListener(startPort int) (net.Listener, error) {
 	return nil, fmt.Errorf("no available ports in range %d-%d", startPort, startPort+99)
 }
 
-func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
+func (s *server) handler(host string, port int) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/board", s.handleBoard)
+	mux.HandleFunc("/api/update", s.handleUpdate)
+	mux.HandleFunc("/api/drop", s.handleDrop)
+	mux.HandleFunc("/api/events", s.handleEvents)
+	mux.HandleFunc("/board.js", serveBoardScript)
+	mux.HandleFunc("/", serveIndex)
+
+	portText := strconv.Itoa(port)
+	hosts := map[string]bool{strings.ToLower(host): true}
+	if host == "127.0.0.1" {
+		hosts["localhost"] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, requestPort, err := net.SplitHostPort(r.Host)
+		if err != nil && port == 80 {
+			name, requestPort = strings.Trim(r.Host, "[]"), "80"
+		}
+		if requestPort != portText || !hosts[strings.ToLower(name)] {
+			http.Error(w, "Unexpected Host", http.StatusForbidden)
+			return
+		}
+		origins := r.Header.Values("Origin")
+		if len(origins) > 1 || (len(origins) == 1 && !strings.EqualFold(origins[0], "http://"+r.Host)) {
+			http.Error(w, "Unexpected Origin", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+const maxUpdateBytes = 1 << 20
+
+func readJSONPost(w http.ResponseWriter, r *http.Request, dest any) bool {
 	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		http.Error(w, "Expected application/json", http.StatusUnsupportedMediaType)
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxUpdateBytes))
+	err = decoder.Decode(dest)
+	if err == nil {
+		var extra json.RawMessage
+		switch err = decoder.Decode(&extra); err {
+		case io.EOF:
+			return true
+		case nil:
+			err = errors.New("expected a single JSON object")
+		}
+	}
+	var limitErr *http.MaxBytesError
+	if errors.As(err, &limitErr) {
+		http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+	} else {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	}
+	return false
+}
+
+func parseExpectedHash(value *string) (*[32]byte, error) {
+	if value == nil {
+		return nil, nil
+	}
+	hash, err := hex.DecodeString(*value)
+	if err != nil || len(hash) != 32 {
+		return nil, errors.New("expectedHash must be a hex SHA-256 hash")
+	}
+	expected := [32]byte(hash)
+	return &expected, nil
+}
+
+func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File         string   `json:"file"`
+		Content      *string  `json:"content"`
+		Status       string   `json:"status"`
+		Order        *float64 `json:"order"`
+		Tags         []string `json:"tags"`
+		ExpectedHash *string  `json:"expectedHash"`
+	}
+	if !readJSONPost(w, r, &req) {
 		return
 	}
-
-	var req struct {
-		File    string   `json:"file"`
-		Content *string  `json:"content"`
-		Status  string   `json:"status"`
-		Order   *float64 `json:"order"`
-		Tags    []string `json:"tags"`
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	expected, err := parseExpectedHash(req.ExpectedHash)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	err := s.store.Apply(board.UpdateRequest{File: req.File, Content: req.Content, Status: req.Status, Order: req.Order, Tags: req.Tags})
+	if !validHTTPTaskFile(w, req.File) {
+		return
+	}
+	hashes, err := s.store.ApplyBatchWithHashes([]board.UpdateRequest{{
+		File: req.File, Content: req.Content, Status: req.Status, Order: req.Order, Tags: req.Tags, ExpectedHash: expected,
+	}})
 	if err != nil {
-		code := http.StatusInternalServerError
-		switch {
-		case errors.Is(err, board.ErrMissingFile), errors.Is(err, board.ErrInvalidFile), errors.Is(err, board.ErrConflictStatus), errors.Is(err, board.ErrOtherStatus), errors.Is(err, board.ErrNothingToUpdate):
-			code = http.StatusBadRequest
-		case errors.Is(err, board.ErrEmptyClobber):
-			code = http.StatusConflict
-		}
-		http.Error(w, err.Error(), code)
+		writeBoardError(w, err)
+		return
+	}
+	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, hashes[0]))
+	w.WriteHeader(http.StatusOK)
+}
+
+func (s *server) handleDrop(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File            string  `json:"file"`
+		Status          string  `json:"status"`
+		BeforeFile      string  `json:"beforeFile"`
+		LastVisibleFile string  `json:"lastVisibleFile"`
+		ExpectedHash    *string `json:"expectedHash"`
+	}
+	if !readJSONPost(w, r, &req) || !validHTTPTaskFile(w, req.File) {
+		return
+	}
+	expected, err := parseExpectedHash(req.ExpectedHash)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.store.Move(req.File, req.Status, req.BeforeFile, req.LastVisibleFile, expected); err != nil {
+		writeBoardError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
 }
+
+func validHTTPTaskFile(w http.ResponseWriter, file string) bool {
+	if file != "" && !strings.HasSuffix(file, ".md") {
+		writeBoardError(w, board.ErrInvalidFile)
+		return false
+	}
+	return true
+}
+
+func writeBoardError(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, board.ErrMissingFile), errors.Is(err, board.ErrInvalidFile), errors.Is(err, board.ErrConflictStatus), errors.Is(err, board.ErrOtherStatus), errors.Is(err, board.ErrNothingToUpdate), errors.Is(err, board.ErrInvalidDrop):
+		code = http.StatusBadRequest
+	case errors.Is(err, board.ErrEmptyClobber), errors.Is(err, board.ErrChanged), errors.Is(err, board.ErrConflictFile):
+		code = http.StatusConflict
+	}
+	http.Error(w, err.Error(), code)
+}
+
 func (s *server) broadcast(msg string) {
 	s.clientsMu.Lock()
 	defer s.clientsMu.Unlock()
@@ -149,6 +272,10 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		s.clientsMu.Unlock()
 	}()
 
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+
 	notify := r.Context().Done()
 	for {
 		select {
@@ -165,20 +292,61 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	snapshot := s.store.Snapshot()
+	deps := board.AnalyzeDeps(snapshot.Tasks, snapshot.Archived)
+	type webTask struct {
+		board.Task
+		Content      string            `json:"content"`
+		Hash         string            `json:"hash"`
+		Dependencies map[string]string `json:"dependencies,omitempty"`
+		Cycle        bool              `json:"cycle,omitempty"`
+	}
+	tasks := make([]webTask, 0, len(snapshot.Tasks))
+	for _, task := range board.SortForTable(snapshot.Tasks, snapshot.Columns) {
+		entry := webTask{Task: task, Content: task.RawBody, Hash: hex.EncodeToString(task.Hash[:]), Cycle: deps.Cycles[task.File]}
+		if len(task.DependsOn) > 0 {
+			entry.Dependencies = make(map[string]string, len(task.DependsOn))
+			for _, slug := range task.DependsOn {
+				switch {
+				case deps.IsArchived(slug):
+					entry.Dependencies[slug] = "archived"
+				case deps.Missing(slug):
+					entry.Dependencies[slug] = "missing"
+				default:
+					entry.Dependencies[slug] = "active"
+				}
+			}
+		}
+		tasks = append(tasks, entry)
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(struct {
 		Columns  []string        `json:"columns"`
-		Tasks    []board.Task    `json:"tasks"`
+		Tasks    []webTask       `json:"tasks"`
 		DocsDir  string          `json:"docsDir"`
 		Archived map[string]bool `json:"archived"`
-	}{snapshot.Columns, snapshot.Tasks, snapshot.Dir, snapshot.Archived})
+	}{snapshot.Columns, tasks, snapshot.Dir, snapshot.Archived})
 }
+
 func serveIndex(w http.ResponseWriter, r *http.Request) {
-	data, err := indexHTML.ReadFile("index.html")
-	if err != nil {
-		http.Error(w, "Internal Server Error", 500)
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html")
+	serveEmbedded(w, "index.html", "text/html; charset=utf-8")
+}
+
+func serveBoardScript(w http.ResponseWriter, r *http.Request) {
+	serveEmbedded(w, "board.js", "text/javascript; charset=utf-8")
+}
+
+func serveEmbedded(w http.ResponseWriter, name, contentType string) {
+	data, err := indexHTML.ReadFile(name)
+	if err != nil {
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Write(data)
 }

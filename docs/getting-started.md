@@ -56,7 +56,7 @@ mk
 ```
 
 MK uses the `docs/` folder in that directory as the task folder. It starts a
-local web server and prints the address, usually `http://localhost:8080`, or the
+local web server and prints the address, usually `http://127.0.0.1:8080`, or the
 next free port. Open it in your browser. Leave MK running: the board updates as
 you edit files.
 

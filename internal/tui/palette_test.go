@@ -381,3 +381,22 @@ func TestPaletteKeymapCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestPaletteHelpSuspendsInputMessages(t *testing.T) {
+	m := newTestModel(t)
+	press(m, ":")
+	press(m, "a")
+	press(m, "?")
+	if m.activeInput() != inputHelp || m.helpGroup() != string(inputPalette) {
+		t.Fatalf("context = %v, help = %q", m.activeInput(), m.helpGroup())
+	}
+	m.Update(tea.PasteMsg{Content: "paused"})
+	if m.palette.input.Value() != "a" {
+		t.Fatal("help forwarded paste to palette")
+	}
+	press(m, "esc")
+	m.Update(tea.PasteMsg{Content: "b"})
+	if m.activeInput() != inputPalette || m.palette.input.Value() != "ab" {
+		t.Fatal("palette did not resume input after help")
+	}
+}

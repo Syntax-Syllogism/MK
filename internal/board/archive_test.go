@@ -31,7 +31,7 @@ func TestArchiveConfig(t *testing.T) {
 		if err := s.ReloadConfig(); err != nil {
 			t.Fatal(err)
 		}
-		if s.ArchiveDir() != tc.want {
+		if s.ArchiveDir() != filepath.FromSlash(tc.want) {
 			t.Fatalf("%q: got %q", tc.value, s.ArchiveDir())
 		}
 	}

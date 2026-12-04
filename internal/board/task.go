@@ -1,14 +1,16 @@
 package board
 
 import (
-	"gopkg.in/yaml.v3"
-	"io/ioutil"
+	"crypto/sha256"
 	"math"
 	"path/filepath"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 type Task struct {
+	Hash      [32]byte `json:"-" yaml:"-"`
 	File      string   `json:"file"`
 	Status    string   `yaml:"status" json:"status"`
 	Project   string   `yaml:"project" json:"project"`
@@ -19,11 +21,9 @@ type Task struct {
 	Title     string   `json:"title"`
 	Heading   string   `yaml:"-" json:"heading,omitempty"`
 	Content   string   `json:"content"`
-	// ParseError is set only when the file's frontmatter failed to parse; it
-	// is never read from or written to YAML. Content still holds the file's
-	// real body in this case, so opening the card and saving it back (e.g.
-	// via the tag editor) round-trips safely instead of clobbering the body
-	// with an error message.
+	// RawBody preserves the original body for the web editor.
+	RawBody string `json:"-" yaml:"-"`
+	// ParseError leaves the original body available when typed YAML cannot be read.
 	ParseError string `json:"parseError,omitempty"`
 }
 
@@ -34,49 +34,49 @@ const (
 )
 
 func ParseTask(path string) (Task, error) {
-	content, err := ioutil.ReadFile(path)
+	content, err := readRegularFile(path)
 	if err != nil {
 		return Task{}, err
 	}
 
+	return parseTask(path, content), nil
+}
+
+func parseTask(path string, content []byte) Task {
+	file := filepath.Base(path)
+	text := string(content)
 	task := Task{
-		File:  filepath.Base(path),
-		Title: strings.TrimSuffix(filepath.Base(path), ".md"),
+		Hash:  sha256.Sum256(content),
+		File:  file,
+		Title: strings.TrimSuffix(file, ".md"),
 	}
 
 	// Check for Git conflict markers
-	if strings.Contains(string(content), "<<<<<<<") {
+	if hasConflict(text) {
 		task.Status = StatusConflict
-		task.Content = string(content)
-		return task, nil
+		task.Content = text
+		task.RawBody = task.Content
+		return task
 	}
 
-	// Basic frontmatter parsing. Require the file to actually start with the
-	// delimiter — SplitN alone would treat any two "---" lines anywhere in the
-	// body as a frontmatter block (F25), misparsing plain notes that use "---"
-	// as a thematic break.
-	parts := strings.SplitN(string(content), "---", 3)
-	if strings.HasPrefix(string(content), "---") && len(parts) >= 3 {
+	parts, ok := splitFrontmatter(text)
+	task.RawBody = strings.TrimPrefix(text, utf8BOM)
+	if ok {
+		task.RawBody = parts.body
+	}
+	task.Content = strings.TrimSpace(task.RawBody)
+	task.Heading = firstHeading(task.Content)
+	if ok {
 		var fm Task
-		if err := yaml.Unmarshal([]byte(parts[1]), &fm); err != nil ||
+		if err := yaml.Unmarshal([]byte(parts.yaml), &fm); err != nil ||
 			(fm.Order != nil && (math.IsNaN(*fm.Order) || math.IsInf(*fm.Order, 0))) {
-			// Malformed frontmatter (e.g. `order: soon`, or a scalar where a
-			// list is expected) must not make the task disappear. Leave
-			// task.Status empty so it lands in OTHER, and surface the error
-			// via ParseError (not Epic — Epic feeds the filter bar's chip
-			// list, and a real-looking "PARSE ERROR" epic would pollute it)
-			// rather than Content — Content must stay the file's real body,
-			// or opening the card and saving it back (e.g. via the tag
-			// editor, which doesn't touch the textarea) would silently
-			// overwrite that body with the error message.
+			// Keep malformed tasks in OTHER with their real body and a diagnostic.
 			if err != nil {
 				task.ParseError = err.Error()
 			} else {
 				task.ParseError = "order must be a finite number"
 			}
-			task.Content = strings.TrimSpace(parts[2])
-			task.Heading = firstHeading(task.Content)
-			return task, nil
+			return task
 		}
 		task.Status = fm.Status
 		task.Project = fm.Project
@@ -84,13 +84,8 @@ func ParseTask(path string) (Task, error) {
 		task.Order = fm.Order
 		task.Tags = fm.Tags
 		task.DependsOn = fm.DependsOn
-		task.Content = strings.TrimSpace(parts[2])
-	} else {
-		task.Content = strings.TrimSpace(string(content))
 	}
-
-	task.Heading = firstHeading(task.Content)
-	return task, nil
+	return task
 }
 
 func firstHeading(body string) string {
@@ -129,17 +124,17 @@ func firstHeading(body string) string {
 // FrontmatterKeys returns raw top-level YAML nodes, distinguishing missing keys
 // from explicit empty values. Its delimiter rules match ParseTask.
 func FrontmatterKeys(path string) (map[string]yaml.Node, error) {
-	data, err := ioutil.ReadFile(path)
+	data, err := readRegularFile(path)
 	if err != nil {
 		return nil, err
 	}
 	result := map[string]yaml.Node{}
-	parts := strings.SplitN(string(data), "---", 3)
-	if !strings.HasPrefix(string(data), "---") || len(parts) < 3 {
+	parts, ok := splitFrontmatter(string(data))
+	if !ok {
 		return result, nil
 	}
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(parts[1]), &doc); err != nil {
+	if err := yaml.Unmarshal([]byte(parts.yaml), &doc); err != nil {
 		return nil, err
 	}
 	if len(doc.Content) == 0 {

@@ -91,6 +91,7 @@ func doUpdate(t *testing.T, docsDir string, body string) *httptest.ResponseRecor
 		t.Fatal(err)
 	}
 	srv := &server{store: store}
+	req.Header.Set("Content-Type", "application/json")
 	srv.handleUpdate(rec, req)
 	return rec
 }
@@ -350,6 +351,7 @@ func TestUpdateHTTPErrorMapping(t *testing.T) {
 			srv := &server{store: store}
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(tc.method, "/api/update", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
 			srv.handleUpdate(rec, req)
 			if rec.Code != tc.code {
 				t.Fatalf("code=%d want %d: %s", rec.Code, tc.code, rec.Body.String())
@@ -414,19 +416,10 @@ func TestSSEDeliveryAndCleanup(t *testing.T) {
 	rec := &sseRecorder{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan struct{}, 1)}
 	done := make(chan struct{})
 	go func() { srv.handleEvents(rec, req); close(done) }()
-	deadline := time.After(time.Second)
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
-	registered := false
-	for !registered {
-		select {
-		case <-ticker.C:
-			srv.clientsMu.Lock()
-			registered = len(srv.clients) == 1
-			srv.clientsMu.Unlock()
-		case <-deadline:
-			t.Fatal("SSE client did not register")
-		}
+	select {
+	case <-rec.flushed:
+	case <-time.After(time.Second):
+		t.Fatal("SSE headers were not flushed on connect")
 	}
 	srv.broadcast("update")
 	select {
@@ -448,5 +441,134 @@ func TestSSEDeliveryAndCleanup(t *testing.T) {
 	srv.clientsMu.Unlock()
 	if n != 0 {
 		t.Fatal("SSE client did not unregister")
+	}
+}
+
+func TestWebRequestGuards(t *testing.T) {
+	dir := t.TempDir()
+	writeTaskFile(t, dir, "card.md", "body")
+	store, err := board.Open(dir, board.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := (&server{store: store}).handler("127.0.0.1", 8080)
+	const request = `{"file":"card.md","status":"DONE"}`
+	for _, tc := range []struct {
+		name, path, host, origin, contentType, data string
+		code                                        int
+	}{
+		{"board Host", "/api/board", "other.test:8080", "", "", "", 403},
+		{"event Host", "/api/events", "127.0.0.1:8081", "", "", "", 403},
+		{"cross origin", "/api/update", "127.0.0.1:8080", "http://localhost:8080", "application/json", request, 403},
+		{"opaque origin", "/api/update", "127.0.0.1:8080", "null", "application/json", request, 403},
+		{"plain text", "/api/update", "127.0.0.1:8080", "", "text/plain", request, 415},
+		{"missing content type", "/api/update", "127.0.0.1:8080", "", "", request, 415},
+		{"oversize", "/api/update", "127.0.0.1:8080", "", "application/json", `{"content":"` + strings.Repeat("x", maxUpdateBytes) + `"}`, 413},
+		{"trailing oversize", "/api/update", "127.0.0.1:8080", "", "application/json", request + strings.Repeat(" ", maxUpdateBytes), 413},
+		{"trailing value", "/api/update", "127.0.0.1:8080", "", "application/json", request + "{}", 400},
+		{"approved host and origin", "/api/update", "localhost:8080", "http://localhost:8080", "application/json; charset=utf-8", request, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://"+tc.host+tc.path, strings.NewReader(tc.data))
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			req.Header.Set("Content-Type", tc.contentType)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.code {
+				t.Fatalf("got %d, want %d: %s", rec.Code, tc.code, rec.Body.String())
+			}
+			if tc.code != http.StatusOK {
+				data, err := os.ReadFile(filepath.Join(dir, "card.md"))
+				if err != nil || string(data) != "body" {
+					t.Fatalf("rejected request changed file: %q, %v", data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWebUpdatesRejectStaleHashAndConflictBody(t *testing.T) {
+	dir := t.TempDir()
+	writeTaskFile(t, dir, "card.md", "---\nstatus: TODO\n---\n\nbody\n")
+	store, err := board.Open(dir, board.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{store: store}
+	rec := httptest.NewRecorder()
+	srv.handleBoard(rec, httptest.NewRequest(http.MethodGet, "/api/board", nil))
+	var response struct {
+		Tasks []struct{ Hash, Content string }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || len(response.Tasks) != 1 {
+		t.Fatalf("board response: %s, %v", rec.Body.String(), err)
+	}
+	task := response.Tasks[0]
+	if task.Content != "\nbody\n" || len(task.Hash) != 64 {
+		t.Fatalf("board task = %+v", task)
+	}
+	change := `{"file":"card.md","tags":["edited"],"expectedHash":"` + task.Hash + `"}`
+	saved := doUpdate(t, dir, change)
+	if saved.Code != http.StatusOK || len(saved.Header().Get("ETag")) != 66 {
+		t.Fatalf("save: %d %v %s", saved.Code, saved.Header(), saved.Body.String())
+	}
+	if rec := doUpdate(t, dir, change); rec.Code != http.StatusConflict {
+		t.Fatalf("stale update: %d %s", rec.Code, rec.Body.String())
+	}
+	conflict := "---\nstatus: TODO\n---\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> branch\n"
+	writeTaskFile(t, dir, "card.md", conflict)
+	if rec := doUpdate(t, dir, `{"file":"card.md","tags":[]}`); rec.Code != http.StatusConflict {
+		t.Fatalf("conflict body: %d %s", rec.Code, rec.Body.String())
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "card.md"))
+	if err != nil || string(data) != conflict {
+		t.Fatalf("conflict file was modified: %q, %v", data, err)
+	}
+}
+
+func TestWebDropOrdersUnorderedTailAndReportsArchivedDependencies(t *testing.T) {
+	dir := t.TempDir()
+	writeTaskFile(t, dir, board.ConfigFileName, "columns: [TODO, DONE]\n")
+	writeTaskFile(t, dir, "first.md", "---\nstatus: DONE\norder: 10\n---\nfirst")
+	writeTaskFile(t, dir, "tail.md", "---\nstatus: DONE\n---\ntail")
+	writeTaskFile(t, dir, "moving.md", "---\nstatus: TODO\ndepends_on: [old, missing, first]\n---\n")
+	archive := filepath.Join(dir, "archive")
+	if err := os.Mkdir(archive, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, archive, "old.md", "archived")
+	store, err := board.Open(dir, board.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{store: store}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/drop", strings.NewReader(`{"file":"moving.md","status":"DONE","lastVisibleFile":"tail.md"}`))
+	req.Header.Set("Content-Type", "application/json")
+	srv.handleDrop(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("drop: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	srv.handleBoard(rec, httptest.NewRequest(http.MethodGet, "/api/board", nil))
+	var response struct {
+		Tasks []struct {
+			File         string
+			Order        float64
+			Dependencies map[string]string
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	tasks := response.Tasks
+	if len(tasks) != 3 || tasks[1].File != "tail.md" || tasks[1].Order != 11 || tasks[2].File != "moving.md" || tasks[2].Order != 12 {
+		t.Fatalf("wrong drop order: %+v", tasks)
+	}
+	deps := tasks[2].Dependencies
+	if deps["old"] != "archived" || deps["missing"] != "missing" || deps["first"] != "active" {
+		t.Fatalf("dependencies = %v", deps)
 	}
 }

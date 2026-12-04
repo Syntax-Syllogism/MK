@@ -1,9 +1,6 @@
 package board
 
 import (
-	"encoding/json"
-	"errors"
-	"io/ioutil"
 	"log"
 	"maps"
 	"os"
@@ -14,8 +11,6 @@ import (
 )
 
 type Options struct {
-	// CachePath is relative to the working directory; empty disables cache writes.
-	CachePath string
 	// Logf receives warnings. Nil uses log.Printf.
 	Logf func(format string, args ...any)
 }
@@ -97,7 +92,7 @@ func (s *Store) TaskPath(file string) (string, error) {
 	if file == "" {
 		return "", ErrMissingFile
 	}
-	if file != filepath.Base(file) {
+	if !filepath.IsLocal(file) || file == "." || file != filepath.Base(file) {
 		return "", ErrInvalidFile
 	}
 	return filepath.Join(s.dir, file), nil
@@ -106,14 +101,32 @@ func (s *Store) TaskPath(file string) (string, error) {
 func (s *Store) Scan() error {
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
-	files, err := ioutil.ReadDir(s.dir)
+	return s.scanLocked()
+}
+
+func (s *Store) scanLocked() error {
+	tasks, err := s.readTasks()
 	if err != nil {
 		return err
+	}
+	archived, archiveErr := s.scanArchived()
+	s.mu.Lock()
+	s.tasks = tasks
+	s.archived = archived
+	s.mu.Unlock()
+
+	return archiveErr
+}
+
+func (s *Store) readTasks() ([]Task, error) {
+	files, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, err
 	}
 
 	var newTasks []Task
 	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".md") {
+		if f.Type().IsRegular() && strings.HasSuffix(f.Name(), ".md") {
 			task, err := ParseTask(filepath.Join(s.dir, f.Name()))
 			if err != nil {
 				s.logf("Error parsing %s: %v", f.Name(), err)
@@ -125,22 +138,5 @@ func (s *Store) Scan() error {
 			newTasks = append(newTasks, task)
 		}
 	}
-
-	archived, archiveErr := s.scanArchived()
-	s.mu.Lock()
-	s.tasks = newTasks
-	s.archived = archived
-	s.mu.Unlock()
-
-	if s.opts.CachePath == "" {
-		return archiveErr
-	}
-	data, err := json.MarshalIndent(newTasks, "", "  ")
-	if err != nil {
-		return errors.Join(archiveErr, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(s.opts.CachePath), 0755); err != nil {
-		return errors.Join(archiveErr, err)
-	}
-	return errors.Join(archiveErr, ioutil.WriteFile(s.opts.CachePath, data, 0644))
+	return newTasks, nil
 }

@@ -30,7 +30,7 @@ done
 for dep in tmux git; do command -v "$dep" >/dev/null || { echo "missing: $dep" >&2; exit 2; }; done
 
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/mk-tui-smoke.XXXXXX")"
-WORK="$SCRATCH/work"          # process cwd (the .kanban/board.json cache lands here)
+WORK="$SCRATCH/work"          # process cwd
 TASKS="$WORK/tasks"           # scratch task directory
 STATE="$SCRATCH/state"        # XDG_STATE_HOME for preferences
 SOCK="mk-smoke-$$"
@@ -184,7 +184,7 @@ if group startup; then
   see 'IN PROGRESS 2' 'IN PROGRESS has 2 cards'
   see 'UNDER REVIEW 2' 'UNDER REVIEW has 2 cards'
   check 'top bar shows board view and filters (0)' has 'board +filters \(0\)'
-  check 'short help line visible at 120 cols' has 'help$'
+  see 'help$' 'short help line visible at 120 cols'
   eq 'initial selection is the CONFLICT card' "$(selected)" resolve_merge_conflict_in_onboarding.md
   check 'working tree untouched by browsing' clean_tree
 fi
@@ -242,8 +242,8 @@ fi
 
 if group view-and-density; then
   start_tui
-  k v; see 'FILE +PROJECT +EPIC +STATUS +TAGS +DEPS' 'v switches to table'
-  check 'table has OTHER rows with "-" metadata' has 'spike_notification_service.md +- +- +-'
+  k v; see 'FILE +TITLE +PROJECT +EPIC +STATUS +TAGS +DEPS' 'v switches to table'
+  check 'table has OTHER rows with "-" metadata' has 'spike_notification_service.md +Spike.* +- +- +- +- '
   check 'table shows dep warning marker' has 'dep_a.md .*2!'
   k j;  eq 'table j moves to next row'  "$(selected)" test_frontend.md
   k G;  eq 'table G -> last row'        "$(selected)" spike_notification_service.md
@@ -260,20 +260,20 @@ fi
 
 if group preferences; then
   start_tui
-  k v; k z; k C-f
+  k v; k z; k p
   k q; sleep 0.5
   check 'q exits the TUI' bash -c "[ \"\$(tmux -L $SOCK display-message -t $SESS -p '#{pane_dead}')\" = 1 ]"
   KEEP_STATE=1 start_tui
-  see 'FILE +PROJECT' 'table view persisted across restart'
+  see 'FILE +TITLE +PROJECT' 'table view persisted across restart'
   check 'filter panel collapse persisted' hasnt 'PROJECTS:'
-  k C-f; see 'PROJECTS:' 'ctrl+f expands the filter panel'
+  k p; see 'PROJECTS:' 'p expands the filter panel'
   k v; k z
   unset KEEP_STATE
 fi
 
 if group filters; then
   start_tui
-  k f; see 'enter toggle chip' 'f focuses the filter panel'
+  k f; see 'space toggle' 'f focuses the filter panel'
   k Space; see 'filters \(1\)' 'Space toggles the first chip (project MK)'
   k Space; see 'filters \(0\)' 'Space toggles it back off'
   k j; k Enter; see 'filters \(1\)' 'j moves to EPICS group; Enter toggles a chip'
@@ -285,9 +285,9 @@ if group filters; then
   see 'TODO 1/5' 'visible/total counts while filtering'
   check 'dep_a still visible' has 'dep_a.md'
   check 'read_prd hidden by the tag filter' hasnt 'read_prd.md'
-  k C-f; unsee 'PROJECTS:' 'ctrl+f collapses the panel'
+  k p; unsee 'PROJECTS:' 'p collapses the panel'
   check 'filter still applied while collapsed' has 'filters \(1\)'
-  k C-f; see 'PROJECTS:' 'ctrl+f expands again'
+  k p; see 'PROJECTS:' 'p expands again'
   k F; see 'filters \(0\)' 'F on the board clears chips'
   see 'TODO 5' 'counts restored'
   k f; k l; k l; k Space; see 'filters \(1\)' 'l moves between chips'
@@ -351,10 +351,8 @@ if group preview; then
   k g; eq 'g -> top' "$(screen)" "$top"
   k C-d; mid="$(screen)"; check 'ctrl+d half page down' test "$mid" != "$top"
   k C-u; eq 'ctrl+u half page up' "$(screen)" "$top"
-  k d; check 'd half page down' test "$(screen)" != "$top"; k u; eq 'u half page up' "$(screen)" "$top"
   k Space; check 'Space page down' test "$(screen)" != "$top"; k b; eq 'b page up' "$(screen)" "$top"
   k PageDown; check 'PageDown' test "$(screen)" != "$top"; k PageUp; eq 'PageUp' "$(screen)" "$top"
-  k f; check 'f page down' test "$(screen)" != "$top"; k b
   k l l l; k h h h; check 'h/l horizontal scroll survives' alive_check
   k q
   check 'preview scrolling never writes files' clean_tree
@@ -548,11 +546,9 @@ if group undo; then
   git -C "$TASKS" checkout -q -- .; k r; sleep 0.5
   goto 1 0; k L; k v; k u; k v
   check 'u works from the table view' clean_tree
-  # u in preview is not an undo (keymap: board/table only)
+  # u also undoes from the preview
   goto 1 0; k L; k Enter; k u; k q
-  check 'u in preview does not undo' test -n "$(changed_files)"
-  k u
-  check 'undo from board afterwards restores' clean_tree
+  check 'u works from the preview' clean_tree
 fi
 
 if group copy-path; then

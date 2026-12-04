@@ -8,14 +8,13 @@ description: Use the mk tui terminal board, with its keys, card actions, search,
 `mk tui` opens a full-screen board using `docs/` as the task
 directory. Select another directory with `mk tui -dir <path>`.
 `mk tui -version` prints build information without opening a store or terminal
-UI. Running `mk` without the subcommand still starts the web server; `-port`
-is a web-server option and is not accepted by `mk tui`.
+UI. Running `mk` without the subcommand starts the web server. The web server
+has its own `-host` and `-port` flags.
 
 The TUI reads the same top-level Markdown files and `.kanban.yml` as the web
-board. Card actions write through the shared board store. Opening a store can create the task
-directory and bootstrap a missing `.kanban.yml`; scans write the disposable
-`.kanban/board.json` cache relative to the process working directory. UI
-preferences are stored separately, as described below.
+board. Card actions write through the shared board store. Opening a store can
+create the task directory and a missing `.kanban.yml`. UI preferences are stored
+separately, as described below.
 
 ## Board and table
 

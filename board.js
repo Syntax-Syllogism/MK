@@ -1,0 +1,733 @@
+let state = {
+  tasks: [],
+  columns: [],
+  docsDir: "",
+  view: "kanban",
+  activeEditor: null,
+  activeTab: "preview",
+  activeTags: new Set(),
+  activeProjects: new Set(),
+  activeEpics: new Set(),
+};
+
+const render = () => {
+  renderFilters();
+  const kanbanView = document.getElementById("kanban-view");
+  const tableView = document.getElementById("table-view");
+
+  if (state.view === "kanban") {
+    kanbanView.classList.remove("hidden");
+    tableView.classList.add("hidden");
+    renderKanban();
+  } else {
+    kanbanView.classList.add("hidden");
+    tableView.classList.remove("hidden");
+    renderTable();
+  }
+};
+
+const escapeHtml = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+
+const renderCard = (t) => {
+  const dependencies = t.dependsOn || [];
+  const hasCycle = t.cycle;
+  const dependencyBadges = dependencies
+    .map((slug) => {
+      const status = t.dependencies?.[slug];
+      const title = status === "missing" ? "unknown card" : status === "archived" ? "archived card" : `open ${slug}`;
+      const classes = status === "missing" ? "dep dep-missing" : "dep";
+      const label = status === "archived" ? `${slug} (archived)` : slug;
+      return `<button type="button" class="${classes}" data-dep="${escapeHtml(slug)}" title="${escapeHtml(title)}" ${status !== "active" ? "disabled" : ""}>${escapeHtml(label)}</button>`;
+    })
+    .join("");
+  const dependencySection = dependencies.length || hasCycle
+    ? `<div class="card-deps">${dependencyBadges}${hasCycle ? '<span class="dep-cycle" title="dependency cycle detected">cycle</span>' : ""}</div>`
+    : "";
+
+  return `
+  <div class="card ${t.status === "CONFLICT" ? "conflict" : ""}"
+       data-file="${escapeHtml(t.file)}"
+       draggable="${t.status !== "CONFLICT"}">
+      ${t.project ? `<div class="card-project">${escapeHtml(t.project)}</div>` : ""}
+      <div class="card-epic">${t.status === "CONFLICT" ? "!!! GIT CONFLICT" : t.parseError ? "!!! PARSE ERROR" : t.epic ? escapeHtml(t.epic) : "NO EPIC"}</div>
+      <div class="card-title">${escapeHtml(t.title)}</div>
+      <div class="card-tags">
+          ${(t.tags || []).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join("")}
+      </div>
+      ${dependencySection}
+  </div>
+`;
+};
+
+const renderColumn = (section) => {
+  return `
+    <div class="column" data-status="${escapeHtml(section.name)}">
+      <div class="column-header">${escapeHtml(section.name)}</div>
+      <div class="card-list" data-droppable="${section.droppable}">
+        ${section.tasks.map(renderCard).join("")}
+      </div>
+    </div>
+  `;
+};
+
+const renderKanban = () => {
+  const container = document.getElementById("kanban-view");
+  const conflicts = state.tasks.filter((t) => t.status === "CONFLICT");
+  const known = new Set(state.columns);
+  const others = state.tasks.filter(
+    (t) => t.status !== "CONFLICT" && (t.parseError || !known.has(t.status)),
+  );
+
+  const sections = [];
+  if (conflicts.length)
+    sections.push({ name: "CONFLICT", tasks: conflicts.filter(isTaskVisible), droppable: false });
+  for (const col of state.columns) {
+    sections.push({
+      name: col,
+      tasks: state.tasks.filter((t) => !t.parseError && t.status === col).filter(isTaskVisible),
+      droppable: true,
+    });
+  }
+  if (others.length)
+    sections.push({ name: "OTHER", tasks: others.filter(isTaskVisible), droppable: false });
+
+  container.innerHTML = sections.map(renderColumn).join("");
+  attachCardListeners(container);
+};
+
+const attachCardListeners = (container) => {
+  container.querySelectorAll(".card").forEach((card) => {
+    card.addEventListener("click", (event) => {
+      const dependency = event.target.closest(".dep");
+      if (dependency) {
+        event.stopPropagation();
+        if (!dependency.disabled) {
+          openCard(`${dependency.dataset.dep}.md`);
+        }
+        return;
+      }
+      openCard(card.dataset.file);
+    });
+    card.addEventListener("dragstart", (e) =>
+      handleDragStart(e, card.dataset.file),
+    );
+    card.addEventListener("dragend", (e) => {
+      e.target.classList.remove("dragging");
+      // If the drag was cancelled (dropped outside a valid target, or
+      // Escaped) rather than completed with a write, the live preview
+      // move from handleDragOver never gets corrected by a real
+      // re-render — snap the board back to the last known-good state.
+      if (!dragCompleted) renderKanban();
+      draggedFile = null;
+      dragCompleted = false;
+    });
+  });
+  container.querySelectorAll(".card-list").forEach((list) => {
+    if (list.dataset.droppable !== "true") return;
+    list.addEventListener("dragover", (e) => handleDragOver(e));
+    list.addEventListener("dragleave", (e) => handleDragLeave(e));
+    list.addEventListener("drop", (e) =>
+      handleDrop(e, list.closest(".column").dataset.status),
+    );
+  });
+};
+
+const isTaskVisible = (t) => {
+  const projectMatch =
+    state.activeProjects.size === 0 ||
+    (t.project && state.activeProjects.has(t.project));
+  const epicMatch =
+    state.activeEpics.size === 0 ||
+    state.activeEpics.has(t.epic || "NO EPIC");
+  const tagMatch =
+    state.activeTags.size === 0 ||
+    (t.tags || []).some((tag) => state.activeTags.has(tag));
+  return projectMatch && epicMatch && tagMatch;
+};
+
+let draggedFile = null;
+let dragCompleted = false;
+
+const handleDragStart = (e, file) => {
+  const task = state.tasks.find((t) => t.file === file);
+  if (!task || task.status === "CONFLICT") {
+    e.preventDefault();
+    return;
+  }
+  draggedFile = file;
+  dragCompleted = false;
+  e.dataTransfer.effectAllowed = "move";
+  e.target.classList.add("dragging");
+};
+
+// FLIP-animates every other card in `list` as `mutate` changes DOM
+// order, so the cards visibly slide out of the way instead of jumping.
+// The dragging card itself is skipped — it's already tracking the
+// cursor via the browser's native drag image.
+const animateReorder = (list, mutate) => {
+  const firstRects = new Map(
+    [...list.querySelectorAll(".card")].map((c) => [c, c.getBoundingClientRect()]),
+  );
+
+  mutate();
+
+  list.querySelectorAll(".card").forEach((c) => {
+    if (c.classList.contains("dragging")) return;
+    const first = firstRects.get(c);
+    if (!first) return; // just entered this list; nothing to animate from
+    const last = c.getBoundingClientRect();
+    const dx = first.left - last.left;
+    const dy = first.top - last.top;
+    if (!dx && !dy) return;
+    c.style.transition = "none";
+    c.style.transform = `translate(${dx}px, ${dy}px)`;
+    c.getBoundingClientRect(); // force reflow so the transform above applies immediately
+    c.style.transition = "";
+    c.style.transform = "";
+  });
+};
+
+const handleDragOver = (e) => {
+  e.preventDefault();
+  e.currentTarget.classList.add("drag-over");
+
+  const list = e.currentTarget;
+  const dragging = document.querySelector(".card.dragging");
+  if (!dragging) return;
+
+  const afterEl = getDragAfterElement(list, e.clientY);
+  const inPlace =
+    dragging.parentElement === list && dragging.nextElementSibling === afterEl;
+  if (inPlace) return;
+
+  animateReorder(list, () => {
+    if (afterEl) list.insertBefore(dragging, afterEl);
+    else list.appendChild(dragging);
+  });
+};
+
+const handleDragLeave = (e) => {
+  e.currentTarget.classList.remove("drag-over");
+};
+
+// Returns the card element the cursor is currently above, or null if past the last card.
+const getDragAfterElement = (list, y) => {
+  const cards = [...list.querySelectorAll(".card:not(.dragging)")];
+  return (
+    cards.find((card) => {
+      const box = card.getBoundingClientRect();
+      return y < box.top + box.height / 2;
+    }) ?? null
+  );
+};
+
+const dropRequest = (task, status, beforeFile, lastVisibleFile) => ({
+  file: task.file,
+  expectedHash: task.hash,
+  status,
+  ...(beforeFile ? { beforeFile } : { lastVisibleFile }),
+});
+
+const handleDrop = async (e, newStatus) => {
+  e.preventDefault();
+  const list = e.currentTarget;
+  list.classList.remove("drag-over");
+  const task = state.tasks.find((t) => t.file === draggedFile);
+  if (!task) return;
+  draggedFile = null;
+  dragCompleted = true;
+
+  const before = getDragAfterElement(list, e.clientY);
+  const last = [...list.querySelectorAll(".card:not(.dragging)")].at(-1);
+  try {
+    await postJSON("/api/drop", dropRequest(task, newStatus, before?.dataset.file, last?.dataset.file));
+    await fetchBoard();
+  } catch (err) {
+    showStatus(`error: ${err.message}`);
+    renderKanban();
+  }
+};
+
+const readOnlyTask = (task) => task.status === "CONFLICT" || Boolean(task.parseError);
+const normalizedBody = (body) => (body || "").replace(/\r\n?/g, "\n");
+
+const editSession = (task) => ({
+  task,
+  body: normalizedBody(task.content),
+  tags: [...(task.tags || [])],
+  timer: null,
+  saving: null,
+  stale: false,
+});
+
+const changedFields = (session, body) => {
+  const change = {};
+  if (body !== session.body) change.content = body;
+  const originalTags = session.task.tags || [];
+  if (originalTags.length !== session.tags.length ||
+      session.tags.some((tag, index) => tag !== originalTags[index])) {
+    change.tags = [...session.tags];
+  }
+  return change;
+};
+
+const editor = () => document.getElementById("markdown-editor");
+const draftChanges = (session) => changedFields(session, editor().value);
+const isDirty = (session) => Object.keys(draftChanges(session)).length > 0;
+
+const openCard = (file) => {
+  const task = state.tasks.find((t) => t.file === file);
+  if (!task || state.activeEditor) return;
+  loadCard(task, "preview");
+};
+
+const loadCard = (task, tab) => {
+  state.activeEditor = editSession(task);
+  const modalProject = document.getElementById("modal-project");
+  modalProject.textContent = task.project || "";
+  modalProject.style.display = task.project ? "" : "none";
+  document.getElementById("modal-epic").textContent = task.epic || "NO EPIC";
+
+  const banner = document.getElementById("modal-parse-error");
+  banner.textContent = task.status === "CONFLICT"
+    ? "Git conflict. Resolve the file to edit this card."
+    : task.parseError ? `Parse error: ${task.parseError}. Fix the YAML to edit this card.` : "";
+  banner.classList.toggle("hidden", !banner.textContent);
+  editor().readOnly = readOnlyTask(task);
+  editor().value = state.activeEditor.body;
+  const tagInput = document.getElementById("tag-add-input");
+  tagInput.disabled = readOnlyTask(task);
+  tagInput.value = "";
+  document.getElementById("discard-draft").classList.add("hidden");
+  showSaveStatus("");
+
+  renderModalTags();
+  switchTab(tab);
+  document.getElementById("modal-container").classList.remove("hidden");
+};
+
+const copyFilePath = async () => {
+  if (!state.activeEditor) return;
+  const fullPath = state.docsDir
+    ? `${state.docsDir}/${state.activeEditor.task.file}`
+    : state.activeEditor.task.file;
+
+  try {
+    await navigator.clipboard.writeText(fullPath);
+  } catch (err) {
+    console.error("Copy failed:", err);
+    return;
+  }
+
+  const btn = document.getElementById("copy-path-btn");
+  const original = btn.textContent;
+  btn.textContent = "copied!";
+  setTimeout(() => {
+    btn.textContent = original;
+  }, 1200);
+};
+
+const renderModalTags = () => {
+  const list = document.getElementById("modal-tags-list");
+  const { task, tags } = state.activeEditor;
+  list.innerHTML = tags
+    .map(
+      (tag) => `
+          <span class="tag">
+              ${escapeHtml(tag)}
+              ${readOnlyTask(task) ? "" : `<span class="tag-remove" data-tag="${escapeHtml(tag)}">×</span>`}
+          </span>
+      `,
+    )
+    .join("");
+  list.querySelectorAll(".tag-remove").forEach((el) => {
+    el.addEventListener("click", () => removeTag(el.dataset.tag));
+  });
+};
+
+const addTag = (tag) => {
+  const session = state.activeEditor;
+  tag = tag.trim().toLowerCase();
+  if (!tag || !session || readOnlyTask(session.task) || session.stale) return;
+  if (!session.tags.includes(tag)) {
+    session.tags.push(tag);
+    renderModalTags();
+    saveChanges(session);
+  }
+  document.getElementById("tag-add-input").value = "";
+};
+
+const removeTag = (tag) => {
+  const session = state.activeEditor;
+  if (!session || readOnlyTask(session.task) || session.stale) return;
+  session.tags = session.tags.filter((t) => t !== tag);
+  renderModalTags();
+  saveChanges(session);
+};
+
+const switchTab = (tab) => {
+  state.activeTab = tab;
+  const editTab = document.getElementById("tab-edit");
+  const previewTab = document.getElementById("tab-preview");
+  const editorPane = document.getElementById("editor-pane");
+  const previewPane = document.getElementById("modal-body");
+
+  if (tab === "edit") {
+    editTab.classList.add("active");
+    previewTab.classList.remove("active");
+    editorPane.style.display = "flex";
+    previewPane.classList.remove("active");
+  } else {
+    editTab.classList.remove("active");
+    previewTab.classList.add("active");
+    editorPane.style.display = "none";
+    previewPane.classList.add("active");
+    previewPane.innerHTML = renderMarkdown(
+      document.getElementById("markdown-editor").value,
+    );
+  }
+};
+
+const clearSaveTimer = (session) => {
+  clearTimeout(session.timer);
+  session.timer = null;
+};
+
+const handleEdit = () => {
+  const session = state.activeEditor;
+  if (!session || readOnlyTask(session.task) || session.stale) return;
+  clearSaveTimer(session);
+  if (!session.saving && !isDirty(session)) {
+    showSaveStatus("");
+    return;
+  }
+  showSaveStatus("typing...");
+  session.timer = setTimeout(() => saveChanges(session), 1000);
+};
+
+const postJSON = async (url, body) => {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const error = new Error((await response.text()).trim() || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
+  return response;
+};
+
+const showDraftError = (session, message) => {
+  if (state.activeEditor !== session) return;
+  showSaveStatus(message);
+  document.getElementById("discard-draft").classList.remove("hidden");
+};
+
+const markStale = (session) => {
+  session.stale = true;
+  clearSaveTimer(session);
+  editor().readOnly = true;
+  document.getElementById("tag-add-input").disabled = true;
+  showDraftError(session, "File changed on disk. Copy your draft or discard it and reopen the card.");
+};
+
+const saveChanges = async (session) => {
+  if (state.activeEditor !== session) return false;
+  clearSaveTimer(session);
+  if (session.saving) return session.saving;
+  if (session.stale) return false;
+  if (!isDirty(session) || readOnlyTask(session.task)) return true;
+
+  session.saving = saveDraft(session);
+  const saved = await session.saving;
+  session.saving = null;
+  if (!saved) return false;
+  if (state.activeEditor !== session) return false;
+  if (isDirty(session) && session.timer === null) return saveChanges(session);
+  fetchBoard();
+  return true;
+};
+
+const saveDraft = async (session) => {
+  const change = draftChanges(session);
+  showSaveStatus("saving...");
+  try {
+    const response = await postJSON("/api/update", {
+      file: session.task.file,
+      expectedHash: session.task.hash,
+      ...change,
+    });
+    const hash = response.headers.get("ETag").slice(1, -1);
+    session.task = { ...session.task, hash, tags: change.tags ?? session.task.tags };
+    session.body = change.content ?? session.body;
+    if (state.activeEditor === session) {
+      document.getElementById("discard-draft").classList.add("hidden");
+      showSaveStatus("saved");
+    }
+    return true;
+  } catch (err) {
+    if (err.status === 409 && state.activeEditor === session) markStale(session);
+    else showDraftError(session, `Save failed: ${err.message}`);
+    return false;
+  }
+};
+
+const showSaveStatus = (msg) => {
+  document.getElementById("save-indicator").textContent = msg;
+};
+
+const hideModal = () => {
+  if (state.activeEditor) clearSaveTimer(state.activeEditor);
+  state.activeEditor = null;
+  document.getElementById("modal-container").classList.add("hidden");
+};
+
+const closeModal = async () => {
+  const session = state.activeEditor;
+  if (!session) return;
+  do {
+    if (!await saveChanges(session) || state.activeEditor !== session) return;
+  } while (isDirty(session));
+  hideModal();
+};
+
+const safeLink = (url) => {
+  // The input is already HTML-escaped. Reject controls and markup introduced
+  // by earlier Markdown transforms before placing it into an attribute.
+  if (/[\s<>"\\\u0000-\u001f\u007f]/.test(url) || url.startsWith("//")) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url)?.[1];
+  return !scheme || ["http", "https", "mailto"].includes(scheme.toLowerCase());
+};
+
+const renderMarkdown = (md) => {
+  if (!md) return "";
+  md = escapeHtml(md);
+  // 1. Pre-process: Handle Tables first
+  // This regex looks for a header row, a separator row, and subsequent body rows
+  md = md.replace(/^\|(.+)\|\n(?:\|[\s\-\|]+\|)\n((?:\|.+\|\n?)*)/gim, (match, header, body) => {
+      const parseRow = (row) => row.split('|')
+          .filter(cell => cell.trim() !== '')
+          .map(cell => `<td>${cell.trim()}</td>`)
+          .join('');
+
+      const headerRow = `<tr>${parseRow(header).replace(/td>/g, 'th>')}</tr>`;
+      const bodyRows = body.trim().split('\n').map(row => `<tr>${parseRow(row)}</tr>`).join('');
+
+      return `<table><thead>${headerRow}</thead><tbody>${bodyRows}</tbody></table>`;
+  });
+  return (
+    md
+      // This looks for triple backticks and wraps the content in <pre><code>
+      .replace(/```(?:[a-z]+)?\n([\s\S]*?)\n```/g, '<pre><code>$1</code></pre>')
+      // 2. Block Elements
+      .replace(/^##### (.*$)/gim, "<h5>$1</h5>")
+      .replace(/^#### (.*$)/gim, "<h4>$1</h4>")
+      .replace(/^### (.*$)/gim, "<h3>$1</h3>")
+      .replace(/^## (.*$)/gim, "<h2>$1</h2>")
+      .replace(/^# (.*$)/gim, "<h1>$1</h1>")
+      .replace(/^&gt; (.*$)/gim, "<blockquote>$1</blockquote>")
+
+      // 3. Lists (Unordered)
+      .replace(/^\s*[\-\*] (.*$)/gim, "<ul><li>$1</li></ul>")
+      .replace(/<\/ul>\s*<ul>/gim, "") // Merges consecutive list items
+
+      // 4. Inline Elements
+      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>") // Bold
+      .replace(/\b_(\S(.*?)\S)_\b/g, '<u>$1</u>') // Underline
+      .replace(/\*(.*?)\*/g, "<em>$1</em>") // Italics
+      .replace(/`(.*?)`/g, "<code>$1</code>") // Inline code
+      .replace(/~~(.*?)~~/g, "<del>$1</del>") // Strikethrough
+
+      // 5. Links [text](url)
+      .replace(
+        /\[([^\]]+)\]\(([^\)]+)\)/g,
+        (match, label, url) => safeLink(url)
+        ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
+        : match,
+      )
+      .trim()
+  );
+};
+
+const byStatusThenOrder = (a, b) => {
+  const as = a.status || "";
+  const bs = b.status || "";
+  if (as !== bs) return as.localeCompare(bs);
+  return 0;
+};
+
+const renderTable = () => {
+  const body = document.getElementById("table-body");
+  const tasks = state.tasks.filter(isTaskVisible).sort(byStatusThenOrder);
+  body.innerHTML = tasks
+    .map(
+      (t) => `
+          <tr data-file="${escapeHtml(t.file)}" style="cursor:pointer">
+              <td>${escapeHtml(t.file)}</td>
+              <td>${t.project ? escapeHtml(t.project) : "-"}</td>
+              <td>${t.epic ? escapeHtml(t.epic) : "-"}</td>
+              <td>${escapeHtml(t.status)}</td>
+              <td>${escapeHtml((t.tags || []).join(", "))}</td>
+          </tr>
+      `,
+    )
+    .join("");
+  body.querySelectorAll("tr").forEach((row) => {
+    row.addEventListener("click", () => openCard(row.dataset.file));
+  });
+};
+
+const renderFilters = () => {
+  const n =
+    state.activeProjects.size + state.activeEpics.size + state.activeTags.size;
+  document.getElementById("filter-summary").innerText =
+    n === 0 ? "filters" : `filters (${n})`;
+  document.getElementById("filter-clear").style.display =
+    n === 0 ? "none" : "";
+
+  const projectContainer = document.getElementById("project-filters");
+  const epicContainer = document.getElementById("epic-filters");
+  const tagContainer = document.getElementById("tag-filters");
+  const allProjects = new Set();
+  const allEpics = new Set();
+  const allTags = new Set();
+
+  state.tasks.forEach((t) => {
+    if (t.project) allProjects.add(t.project);
+    allEpics.add(t.epic || "NO EPIC");
+    (t.tags || []).forEach((tag) => allTags.add(tag));
+  });
+
+  renderFilterGroup(projectContainer, "PROJECTS", allProjects, state.activeProjects);
+  renderFilterGroup(epicContainer, "EPICS", allEpics, state.activeEpics);
+  renderFilterGroup(tagContainer, "TAGS", allTags, state.activeTags);
+};
+
+const renderFilterGroup = (container, label, values, active) => {
+  container.innerHTML = values.size
+    ? `<span class="filter-label">${label}:</span>` +
+      [...values].sort().map((value) =>
+        `<div class="filter-chip ${active.has(value) ? "active" : ""}" data-value="${escapeHtml(value)}">${escapeHtml(value)}</div>`
+      ).join("")
+    : "";
+  container.querySelectorAll(".filter-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const value = chip.dataset.value;
+      if (active.has(value)) active.delete(value);
+      else active.add(value);
+      render();
+    });
+  });
+};
+
+const toggleFilters = () => {
+  const region = document.getElementById("filter-region");
+  const collapsed = region.classList.toggle("collapsed");
+  document.getElementById("filter-header").classList.toggle("collapsed", collapsed);
+  localStorage.setItem("mk.filters.collapsed", collapsed ? "1" : "0");
+};
+
+const clearFilters = () => {
+  state.activeProjects.clear();
+  state.activeEpics.clear();
+  state.activeTags.clear();
+  render();
+};
+
+if (localStorage.getItem("mk.filters.collapsed") === "1") {
+  document.getElementById("filter-region").classList.add("collapsed");
+  document.getElementById("filter-header").classList.add("collapsed");
+}
+
+const toggleView = () => {
+  state.view = state.view === "kanban" ? "table" : "kanban";
+  render();
+};
+
+const toggleTheme = () => {
+  document.body.classList.toggle("dark");
+};
+
+let boardRequest = 0;
+const fetchBoard = async () => {
+  const request = ++boardRequest;
+  try {
+    const res = await fetch("/api/board");
+    if (!res.ok) throw new Error(`Board request failed (${res.status})`);
+    const data = await res.json();
+    if (request !== boardRequest) return;
+    state.tasks = data.tasks || [];
+    state.columns = data.columns || [];
+    state.docsDir = data.docsDir || "";
+    refreshActiveCard();
+    render();
+    showStatus("synced");
+  } catch (err) {
+    if (request !== boardRequest) return;
+    console.error(err);
+    showStatus("error");
+  }
+};
+
+const refreshActiveCard = () => {
+  const session = state.activeEditor;
+  if (!session || session.saving || session.stale) return;
+  const task = state.tasks.find((t) => t.file === session.task.file);
+  if (task?.hash === session.task.hash) return;
+  if (isDirty(session)) {
+    markStale(session);
+  } else if (task) {
+    clearSaveTimer(session);
+    loadCard(task, state.activeTab);
+  } else {
+    hideModal();
+  }
+};
+
+const showStatus = (msg) => {
+  const status = document.getElementById("sync-status");
+  status.classList.remove("syncing", "error");
+
+  if (msg === "error") {
+    status.innerText = "SERVER DISCONNECTED";
+    status.classList.add("error");
+  } else if (msg.startsWith("error:")) {
+    status.innerText = msg.slice("error:".length).trim();
+    status.classList.add("error");
+  } else {
+    status.innerText = msg;
+    if (msg === "syncing") status.classList.add("syncing");
+  }
+};
+
+const evtSource = new EventSource("/api/events");
+evtSource.onmessage = (event) => {
+  if (event.data === "update") {
+    showStatus("syncing");
+    fetchBoard();
+  }
+};
+evtSource.onopen = fetchBoard;
+evtSource.onerror = () => {
+  showStatus("error");
+};
+
+window.addEventListener("keydown", (e) => {
+  if (
+    e.key === "Escape" &&
+    !document
+      .getElementById("modal-container")
+      .classList.contains("hidden")
+  ) {
+    closeModal();
+  }
+});
+
+fetchBoard();

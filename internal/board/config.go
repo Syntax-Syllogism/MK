@@ -63,7 +63,7 @@ func (s *Store) ReloadConfig() error {
 	if archive == "" {
 		archive = "archive"
 	}
-	valid := !filepath.IsAbs(archive) && filepath.Clean(archive) != "." && !strings.HasPrefix(filepath.Clean(archive), "..")
+	valid := filepath.IsLocal(archive) && filepath.Clean(archive) != "." && !strings.HasPrefix(filepath.Clean(archive), "..")
 	for _, part := range strings.Split(filepath.ToSlash(archive), "/") {
 		if part == ".." {
 			valid = false
@@ -152,7 +152,7 @@ func (s *Store) bootstrapConfig(path string) error {
 	b.WriteString("# A card whose `status` matches none of these lands in OTHER.\n")
 	b.Write(body)
 
-	if err := ioutil.WriteFile(path, []byte(b.String()), 0644); err != nil {
+	if err := writeFileAtomic(path, []byte(b.String()), 0644); err != nil {
 		return err
 	}
 

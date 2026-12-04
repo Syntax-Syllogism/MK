@@ -1,7 +1,6 @@
 package board
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,18 +13,17 @@ func TestScanPublishesTasksDespiteArchiveError(t *testing.T) {
 	for _, kind := range []string{"symlink", "non-directory"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
-			cache := filepath.Join(t.TempDir(), "board.json")
 			archive := filepath.Join(dir, "archive")
 			if kind == "symlink" {
 				if err := os.Symlink(t.TempDir(), archive); err != nil {
-					t.Fatal(err)
+					t.Skipf("symlink unavailable: %v", err)
 				}
 			} else {
 				writeTaskFile(t, dir, "archive", "not a directory")
 			}
 			writeTaskFile(t, dir, "card.md", "---\nstatus: TODO\n---\nbody")
 			var warnings []string
-			s, err := Open(dir, Options{CachePath: cache, Logf: func(format string, args ...any) {
+			s, err := Open(dir, Options{Logf: func(format string, args ...any) {
 				warnings = append(warnings, fmt.Sprintf(format, args...))
 			}})
 			if err != nil {
@@ -39,17 +37,6 @@ func TestScanPublishesTasksDespiteArchiveError(t *testing.T) {
 				tasks := s.Snapshot().Tasks
 				if len(tasks) != 1 || tasks[0].File != "card.md" || tasks[0].Status != wantStatus {
 					t.Fatalf("snapshot tasks = %+v, want card.md with status %s", tasks, wantStatus)
-				}
-				data, err := os.ReadFile(cache)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var cached []Task
-				if err := json.Unmarshal(data, &cached); err != nil {
-					t.Fatal(err)
-				}
-				if len(cached) != 1 || cached[0].File != "card.md" || cached[0].Status != wantStatus {
-					t.Fatalf("cached tasks = %+v, want card.md with status %s", cached, wantStatus)
 				}
 			}
 			checkTasks("TODO")
@@ -104,31 +91,9 @@ func TestTaskPathRejectsAbsolutePaths(t *testing.T) {
 	}
 }
 
-func TestScanDocsWritesDependsOnToBoardJSON(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(t.TempDir(), "board.json")
-	store := &Store{dir: dir, opts: Options{CachePath: cachePath}}
-	writeTaskFile(t, dir, "blocked.md", "---\nstatus: TODO\ndepends_on: [design]\n---\nbody")
-	writeTaskFile(t, dir, "standalone.md", "---\nstatus: TODO\n---\nbody")
-
-	if err := store.Scan(); err != nil {
-		t.Fatalf("scanDocs error: %v", err)
-	}
-	boardJSON, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatalf("read board.json: %v", err)
-	}
-	if !strings.Contains(string(boardJSON), `"dependsOn": [`) {
-		t.Fatalf("board.json = %s, want dependsOn", boardJSON)
-	}
-	if strings.Count(string(boardJSON), `"dependsOn"`) != 1 {
-		t.Fatalf("board.json = %s, want dependsOn only for the task that declares it", boardJSON)
-	}
-}
-
 func TestScanDocsIncludesMalformedFrontmatterTasks(t *testing.T) {
 	dir := t.TempDir()
-	store := &Store{dir: dir, opts: Options{CachePath: filepath.Join(t.TempDir(), "board.json")}}
+	store := &Store{dir: dir}
 	writeTaskFile(t, dir, "bad.md", "---\nstatus: TODO\norder: soon\n---\nbody")
 	writeTaskFile(t, dir, "good.md", "---\nstatus: TODO\n---\nbody")
 
@@ -177,19 +142,17 @@ func TestStoreUsesInjectedLogger(t *testing.T) {
 		t.Fatal("malformed task was lost")
 	}
 }
-func TestOpenCreatesDirectoryAndCache(t *testing.T) {
+func TestOpenCreatesDirectoryAndConfig(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new")
-	cache := filepath.Join(t.TempDir(), "cache", "board.json")
-	s, err := Open(dir, Options{CachePath: cache})
+	s, err := Open(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !filepath.IsAbs(s.Dir()) || s.Snapshot().Dir != s.Dir() {
 		t.Fatal("dir is not absolute")
 	}
-	data, err := os.ReadFile(cache)
-	if err != nil || string(data) != "null" {
-		t.Fatalf("empty cache=%s err=%v", data, err)
+	if _, err := os.Stat(filepath.Join(s.Dir(), ConfigFileName)); err != nil {
+		t.Fatalf("missing config: %v", err)
 	}
 }
 

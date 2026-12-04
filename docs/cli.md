@@ -1,6 +1,6 @@
 ---
 title: Command line
-description: Reference for the mk command, the mk tui subcommand, their flags, default ports, and where MK stores its cache and preferences.
+description: Reference for the mk command, the mk tui subcommand, their flags, default ports, and where MK stores its configuration and preferences.
 ---
 
 # Command line
@@ -15,13 +15,14 @@ MK has one binary with two modes:
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-dir <path>` | `docs` | The folder that holds the task files. Relative paths are resolved from the current directory. |
+| `-host <address>` | `127.0.0.1` | A specific IP address or hostname to bind to. |
 | `-port <n>` | `8080` | The first port to try. If it is in use, MK tries the next ports, up to 100 in all. |
 | `-version` | | Print the version, commit, and build date, then exit. |
 
 Starting `mk` prints the address it is serving:
 
 ```text
-MK // Kanban starting on http://localhost:8080
+MK // Kanban starting on http://127.0.0.1:8080
 Watching directory: docs
 ```
 
@@ -40,7 +41,7 @@ mk -dir my-tasks -port 9000
 | `-no-mouse` | off | Turn off mouse capture, so the terminal can select text natively. |
 | `-version` | | Print the build version and exit. It does not open the task folder. |
 
-`-port` is a web option. `mk tui` rejects it.
+`-host` and `-port` are web options.
 
 ```bash
 mk tui -dir my-tasks -no-mouse
@@ -50,16 +51,16 @@ For what the terminal board does, see the [terminal board guide](terminal-ui.md)
 
 ## Network access
 
-The web server listens on every network interface, not only `localhost`. It has
-no login. Anyone who can reach its port can read and change your task files.
-Run `mk` on a trusted network, or block the port with a firewall. Don't expose
-it to the internet.
+The web server binds to `127.0.0.1` by default. To share the board on a trusted
+network, set `-host` to a specific local interface address or hostname and open
+the URL MK prints. With the default binding, `localhost` is also an accepted
+host. Requests with an Origin header must match the URL's origin.
+
+MK has no login. Anyone who can reach the configured address can read and
+change your tasks. Keep the port off the public internet.
 
 ## Files MK writes
 
-- **`.kanban/board.json`** is a cache of the board. It is written relative to the
-  directory you started MK from, not to the task folder. It is rebuilt on each
-  scan and is safe to delete.
 - **`.kanban.yml`** is created in the task folder if it is missing. MK does not
   change it after that.
 - **Task files** change only when you move a card, edit tags, or save a file in

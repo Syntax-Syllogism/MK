@@ -52,24 +52,24 @@ func (m *Model) updateMouse(msg tea.MouseMsg) {
 		return
 	}
 	mouse := msg.Mouse()
-	if m.mode == modeHelp {
+	context := m.activeInput()
+	switch context {
+	case inputHelp, inputLogs:
 		if _, ok := msg.(tea.MouseWheelMsg); ok {
 			m.scrollOverlay(mouse.Button)
 		}
 		return
-	}
-	if m.grab != nil || m.tags != nil || m.search != nil || m.filterFind != nil || m.preview.find != nil {
-		return
-	}
-	if _, ok := msg.(tea.MouseWheelMsg); ok {
-		if m.mode == modePreview {
+	case inputPreview:
+		if _, ok := msg.(tea.MouseWheelMsg); ok {
 			m.scrollPreview(mouse.Button)
 			return
 		}
-		if m.mode == modeLogs {
-			m.scrollOverlay(mouse.Button)
-			return
-		}
+	case inputBoard, inputTable, inputFilter:
+	default:
+		return
+	}
+
+	if _, ok := msg.(tea.MouseWheelMsg); ok {
 		for _, r := range m.layout.hits {
 			if r.h.kind == hitColumn && m.collapsed(r.h.section) && r.r.contains(mouse.X, mouse.Y) {
 				return
@@ -142,7 +142,7 @@ func (m *Model) updateMouse(msg tea.MouseMsg) {
 		}
 		return
 	}
-	if _, ok := msg.(tea.MouseClickMsg); !ok || mouse.Button != tea.MouseLeft || m.mode == modeLogs {
+	if _, ok := msg.(tea.MouseClickMsg); !ok || mouse.Button != tea.MouseLeft {
 		return
 	}
 	for i := len(m.layout.hits) - 1; i >= 0; i-- {

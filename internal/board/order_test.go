@@ -104,3 +104,41 @@ func TestSectionsAndTableOrder(t *testing.T) {
 		t.Fatal("empty status should render in OTHER")
 	}
 }
+
+func TestMoveBeforeUnorderedCard(t *testing.T) {
+	s := testStore(t)
+	writeTaskFile(t, s.Dir(), "ordered.md", "---\nstatus: DONE\norder: 10\n---\nbody")
+	writeTaskFile(t, s.Dir(), "first-unordered.md", "---\nstatus: DONE\n---\nbody")
+	writeTaskFile(t, s.Dir(), "target.md", "---\nstatus: DONE\n---\nbody")
+	writeTaskFile(t, s.Dir(), "moving.md", "---\nstatus: TODO\n---\nbody")
+
+	if err := s.Move("moving.md", "DONE", "target.md", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, task := range SortForTable(s.Snapshot().Tasks, []string{"DONE"}) {
+		if task.Status == "DONE" {
+			files = append(files, task.File)
+		}
+	}
+	want := []string{"ordered.md", "first-unordered.md", "moving.md", "target.md"}
+	if !slices.Equal(files, want) {
+		t.Fatalf("column after move = %v, want %v", files, want)
+	}
+}
+
+func TestMoveWithUnavailableArchive(t *testing.T) {
+	s := testStore(t)
+	writeTaskFile(t, s.Dir(), "archive", "not a directory")
+	writeTaskFile(t, s.Dir(), "moving.md", "---\nstatus: TODO\n---\nbody")
+	if err := s.Move("moving.md", "DONE", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	tasks := s.Snapshot().Tasks
+	if len(tasks) != 1 || tasks[0].Status != "DONE" {
+		t.Fatalf("tasks after move = %+v", tasks)
+	}
+}

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-04
+
+### Added
+
+- MIT license
+- Web request tests and dependency-free JavaScript tests
+- CI runs Go checks on Linux, macOS, and Windows, with race detection on Linux
+- Release builds run vet and tests using the toolchain specified in `go.mod`
+
+### Changed
+
+- The web server binds to `127.0.0.1` by default; use `-host` with a specific address or hostname for network access
+- The server validates Host and Origin and caps JSON write requests at 1 MiB
+- The web board uses the shared drop ordering and reports archived dependencies
+- Web saves use file hashes and write only edited fields; clean cards close without writes, and stale drafts stay open for recovery
+- Task metadata updates preserve key order, comments, and scalar styles
+- File replacements use a synced temporary file and retain permission bits
+- Tasks with Git conflicts are read-only, and symlinked task files are skipped
+- MK no longer creates the write-only `.kanban/board.json` cache
+
 ## [0.4.3] - 2026-11-30
 
 ### Changed

@@ -1,5 +1,8 @@
 name: Docs site
 
+# Pull request builds need access to the private @syntax-syllogism/docs-theme
+# package on GitHub Packages. The publish job below inherits secrets. Pull
+# request builds, including forks, have no package access configured.
 on:
   push:
     branches: [master, release]

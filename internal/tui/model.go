@@ -319,225 +319,226 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, pulse()
 	case tea.MouseMsg:
-		if m.palette == nil || m.mode == modeHelp {
-			m.updateMouse(msg)
-		}
+		m.updateMouse(msg)
 	case tea.KeyPressMsg:
-		k := msg.String()
-		if m.palette != nil && m.mode != modeHelp && k != "?" {
-			return m.updatePalette(msg)
-		}
-		if m.mode == modeHelp || m.mode == modeLogs {
-			if k == "ctrl+c" {
-				if m.grab != nil {
-					m.grab = nil
-					m.mode = m.overlayMode
-					return m, nil
-				}
-				if m.tags != nil {
-					m.tags = nil
-					m.mode = m.overlayMode
-					return m, nil
-				}
-				return m, tea.Quit
-			}
-			if k == "esc" || k == "q" || k == "?" || k == "!" {
-				m.mode = m.overlayMode
-				return m, nil
-			}
-			var cmd tea.Cmd
-			m.overlay, cmd = m.overlay.Update(msg)
-			return m, cmd
-		}
-		if k == "?" {
-			m.overlayMode = m.mode
-			m.mode = modeHelp
-			m.sizeOverlay()
-			m.overlay.SetContent(m.actionHelp())
-			m.overlay.GotoTop()
-			return m, nil
-		}
-		if m.mode == modePreview && m.preview.find != nil {
-			return m, m.updatePreviewFind(msg)
-		}
-		if m.filterFind != nil {
-			return m, m.updateFilterFind(msg)
-		}
-		if m.mode == modeFilter && (k == "/" || k == "ctrl+f") {
+		return m.updateKey(msg)
+	default:
+		return m, m.updateInput(msg)
+	}
+	return m, nil
+}
+
+func (m *Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	context := m.activeInput()
+	k := msg.String()
+	if context == inputHelp || context == inputLogs {
+		return m.updateOverlayKey(msg)
+	}
+	if k == "?" {
+		m.overlayMode = m.mode
+		m.mode = modeHelp
+		m.sizeOverlay()
+		m.overlay.SetContent(m.actionHelp())
+		m.overlay.GotoTop()
+		return m, nil
+	}
+	switch context {
+	case inputPalette:
+		return m.updatePalette(msg)
+	case inputPreviewFind:
+		return m, m.updatePreviewFind(msg)
+	case inputFilterFind:
+		return m, m.updateFilterFind(msg)
+	case inputSearch:
+		return m, m.updateSearch(msg)
+	case inputTags:
+		return m, m.updateTags(msg)
+	case inputGrab:
+		m.updateGrab(k)
+		return m, nil
+	case inputFilter:
+		if k == "/" || k == "ctrl+f" {
 			return m, m.startFilterFind()
 		}
-		if m.search != nil {
-			return m, m.updateSearch(msg)
-		}
-		if m.tags != nil {
-			return m, m.updateTags(msg)
-		}
-		if m.grab != nil {
-			m.updateGrab(k)
-			return m, nil
-		}
-		if k == ":" {
-			return m, m.startPalette()
-		}
-		if k == "ctrl+c" {
-			return m, tea.Quit
-		}
+	}
+	if k == ":" {
+		return m, m.startPalette()
+	}
+	if k == "ctrl+c" {
+		return m, tea.Quit
+	}
 
-		if k == "!" {
-			m.overlayMode = m.mode
-			m.mode = modeLogs
-			text := m.warningText()
-			m.sizeOverlay()
-			m.overlay.SetContent(text)
-			m.overlay.GotoTop()
+	if k == "!" {
+		m.overlayMode = m.mode
+		m.mode = modeLogs
+		text := m.warningText()
+		m.sizeOverlay()
+		m.overlay.SetContent(text)
+		m.overlay.GotoTop()
+		return m, nil
+	}
+	if k == "r" {
+		return m, m.rescan()
+	}
+	if context == inputPreview {
+		switch k {
+		case "A":
+			m.archiveCard(m.preview.task.File)
+			return m, nil
+		case "u":
+			m.undoAction()
+			return m, nil
+		case "t":
+			return m, m.startTags(m.preview.task.File)
+		case "e":
+			return m, m.editFile(m.preview.task.File)
+		case "y":
+			return m, m.copyFile(m.preview.task.File)
+		}
+		return m, m.updatePreview(msg)
+	}
+	if context == inputBoard || context == inputTable {
+		switch k {
+		case "A":
+			m.archiveCard(m.currentFile())
+			return m, nil
+		case "c":
+			if context == inputBoard {
+				m.toggleColumn()
+			}
+			return m, nil
+		case "/", "ctrl+f":
+			return m, m.startSearch()
+		case "esc":
+			m.filter.Query = ""
+			m.repairSelection()
+			return m, nil
+		case "n", "N":
+			m.nextMatch(k == "N")
+			return m, nil
+		case "t":
+			return m, m.startTags(m.currentFile())
+		case "e":
+			return m, m.editFile(m.currentFile())
+		case "y":
+			return m, m.copyFile(m.currentFile())
+		case "u":
+			m.undoAction()
+			return m, nil
+		case "space", " ":
+			if context == inputBoard {
+				m.startGrab()
+			}
+			return m, nil
+		case "H", "L", "J", "K":
+			if context == inputBoard {
+				m.quickMove(k)
+			}
 			return m, nil
 		}
-		if k == "r" {
-			return m, m.rescan()
+	}
+	switch k {
+	case "q":
+		return m, tea.Quit
+	case "F":
+		m.clearFilters()
+		m.repairSelection()
+		if context == inputFilter {
+			m.ensureFilterFocus()
 		}
-		if m.mode == modePreview {
-			switch k {
-			case "A":
-				m.archiveCard(m.preview.task.File)
-				return m, nil
-			case "u":
-				m.undoAction()
-				return m, nil
-			case "t":
-				return m, m.startTags(m.preview.task.File)
-			case "e":
-				return m, m.editFile(m.preview.task.File)
-			case "y":
-				return m, m.copyFile(m.preview.task.File)
-			}
-			return m, m.updatePreview(msg)
+	case "p":
+		m.prefs.FiltersCollapsed = !m.prefs.FiltersCollapsed
+		if context == inputFilter && m.prefs.FiltersCollapsed {
+			m.mode = m.prevMode
 		}
-		if m.mode == modeBoard || m.mode == modeTable {
-			switch k {
-			case "A":
-				m.archiveCard(m.currentFile())
-				return m, nil
-			case "c":
-				if m.mode == modeBoard {
-					m.toggleColumn()
-				}
-				return m, nil
-			case "/", "ctrl+f":
-				return m, m.startSearch()
-			case "esc":
-				m.filter.Query = ""
-				m.repairSelection()
-				return m, nil
-			case "n", "N":
-				m.nextMatch(k == "N")
-				return m, nil
-			case "t":
-				return m, m.startTags(m.currentFile())
-			case "e":
-				return m, m.editFile(m.currentFile())
-			case "y":
-				return m, m.copyFile(m.currentFile())
-			case "u":
-				m.undoAction()
-				return m, nil
-			case "space", " ":
-				if m.mode == modeBoard {
-					m.startGrab()
-				}
-				return m, nil
-			case "H", "L", "J", "K":
-				if m.mode == modeBoard {
-					m.quickMove(k)
-				}
-				return m, nil
-			}
-		}
-		switch k {
-		case "q":
-			return m, tea.Quit
-		case "F":
-			m.clearFilters()
-			m.repairSelection()
-			if m.mode == modeFilter {
-				m.ensureFilterFocus()
-			}
-		case "p":
-			m.prefs.FiltersCollapsed = !m.prefs.FiltersCollapsed
-			if m.mode == modeFilter && m.prefs.FiltersCollapsed {
-				m.mode = m.prevMode
-			}
+		savePrefs(m.prefsFile, m.prefs)
+	case "f":
+		if context == inputFilter {
+			m.mode = m.prevMode
+		} else {
+			m.prevMode = m.mode
+			m.mode = modeFilter
+			m.ensureFilterFocus()
+			m.prefs.FiltersCollapsed = false
 			savePrefs(m.prefsFile, m.prefs)
-		case "f":
-			if m.mode == modeFilter {
-				m.mode = m.prevMode
-			} else {
-				m.prevMode = m.mode
-				m.mode = modeFilter
-				m.ensureFilterFocus()
-				m.prefs.FiltersCollapsed = false
-				savePrefs(m.prefsFile, m.prefs)
-			}
-		default:
-			if m.mode == modeFilter {
-				m.updateFilters(k)
-				return m, nil
-			}
-			switch k {
-			case "v":
-				if m.mode == modeBoard {
-					m.mode = modeTable
-					m.tableCur = selectedFile(m.tableTasks(), m.currentBoardFile(), 0)
-					m.prefs.View = "table"
-				} else {
-					m.mode = modeBoard
-					m.selectBoard(m.tableCur)
-					m.prefs.View = "board"
-				}
-				savePrefs(m.prefsFile, m.prefs)
-			case "z":
-				m.prefs.Compact = !m.prefs.Compact
-				savePrefs(m.prefsFile, m.prefs)
-			case "h", "left":
-				m.moveSection(-1)
-			case "l", "right":
-				m.moveSection(1)
-			case "enter":
-				if file := m.currentFile(); file != "" {
-					m.prevMode = m.mode
-					m.mode = modePreview
-					m.preview.back = nil
-					m.openPreview(file)
-				}
-			default:
-				m.moveCard(k)
-			}
 		}
 	default:
-		if m.palette != nil && m.mode != modeHelp {
-			old := m.palette.input.Value()
-			var cmd tea.Cmd
-			m.palette.input, cmd = m.palette.input.Update(msg)
-			if old != m.palette.input.Value() {
-				m.palette.cursor = 0
+		if context == inputFilter {
+			m.updateFilters(k)
+			return m, nil
+		}
+		switch k {
+		case "v":
+			if context == inputBoard {
+				m.mode = modeTable
+				m.tableCur = selectedFile(m.tableTasks(), m.currentBoardFile(), 0)
+				m.prefs.View = "table"
+			} else {
+				m.mode = modeBoard
+				m.selectBoard(m.tableCur)
+				m.prefs.View = "board"
 			}
-			return m, cmd
-		}
-		if m.mode == modePreview && m.preview.find != nil {
-			return m, m.updatePreviewFindInput(msg)
-		}
-		if m.filterFind != nil && m.mode != modeHelp {
-			return m, m.updateFilterFindInput(msg)
-		}
-		if m.search != nil {
-			return m, m.updateSearchInput(msg)
-		}
-		if m.tags != nil {
-			var cmd tea.Cmd
-			m.tags.input, cmd = m.tags.input.Update(msg)
-			return m, cmd
+			savePrefs(m.prefsFile, m.prefs)
+		case "z":
+			m.prefs.Compact = !m.prefs.Compact
+			savePrefs(m.prefsFile, m.prefs)
+		case "h", "left":
+			m.moveSection(-1)
+		case "l", "right":
+			m.moveSection(1)
+		case "enter":
+			if file := m.currentFile(); file != "" {
+				m.prevMode = m.mode
+				m.mode = modePreview
+				m.preview.back = nil
+				m.openPreview(file)
+			}
+		default:
+			m.moveCard(k)
 		}
 	}
 	return m, nil
+}
+
+func (m *Model) updateOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		switch m.inputForMode(m.overlayMode) {
+		case inputGrab:
+			m.grab = nil
+		case inputTags:
+			m.tags = nil
+		default:
+			return m, tea.Quit
+		}
+		m.mode = m.overlayMode
+	case "esc", "q", "?", "!":
+		m.mode = m.overlayMode
+	default:
+		var cmd tea.Cmd
+		m.overlay, cmd = m.overlay.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
+	switch m.activeInput() {
+	case inputPalette:
+		return m.updatePaletteInput(msg)
+	case inputPreviewFind:
+		return m.updatePreviewFindInput(msg)
+	case inputFilterFind:
+		return m.updateFilterFindInput(msg)
+	case inputSearch:
+		return m.updateSearchInput(msg)
+	case inputTags:
+		var cmd tea.Cmd
+		m.tags.input, cmd = m.tags.input.Update(msg)
+		return cmd
+	default:
+		return nil
+	}
 }
 func (m *Model) currentBoardFile() string {
 	if len(m.sections) == 0 {

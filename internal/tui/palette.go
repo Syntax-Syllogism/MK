@@ -104,15 +104,20 @@ func (m *Model) updatePalette(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.Update(item.press)
 		}
 	default:
-		old := p.input.Value()
-		var cmd tea.Cmd
-		p.input, cmd = p.input.Update(msg)
-		if old != p.input.Value() {
-			p.cursor = 0
-		}
-		return m, cmd
+		return m, m.updatePaletteInput(msg)
 	}
 	return m, nil
+}
+
+func (m *Model) updatePaletteInput(msg tea.Msg) tea.Cmd {
+	p := m.palette
+	old := p.input.Value()
+	var cmd tea.Cmd
+	p.input, cmd = p.input.Update(msg)
+	if old != p.input.Value() {
+		p.cursor = 0
+	}
+	return cmd
 }
 
 func (m *Model) paletteView() string {

@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io/ioutil"
+	"os"
 	"reflect"
 	"strings"
 
@@ -26,6 +26,7 @@ type UpdateRequest struct {
 }
 
 var (
+	ErrConflictFile       = errors.New("file contains Git conflict markers")
 	ErrChanged            = errors.New("file changed since action")
 	ErrInvalidRestore     = errors.New("restore may only change status, order and tags")
 	ErrMissingFile        = errors.New("missing file")
@@ -82,81 +83,32 @@ func (s *Store) applyWithHashLocked(req UpdateRequest, writtenHash *[32]byte) er
 		return err
 	}
 
-	existing, err := ioutil.ReadFile(path)
+	existing, err := readRegularFile(path)
 	if err != nil {
+		if req.ExpectedHash != nil && errors.Is(err, os.ErrNotExist) {
+			return ErrChanged
+		}
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 
 	if req.ExpectedHash != nil && sha256.Sum256(existing) != *req.ExpectedHash {
 		return ErrChanged
 	}
-	parts := strings.SplitN(string(existing), "---", 3)
-	var newContent string
-	// Mirrors ParseTask's F25 fix: only treat the file as having frontmatter if
-	// it actually starts with the delimiter, not merely contains two "---" lines.
-	if strings.HasPrefix(string(existing), "---") && len(parts) >= 3 {
-		// Parse frontmatter to update status if provided
-		var fm map[string]interface{}
-		if err := yaml.Unmarshal([]byte(parts[1]), &fm); err != nil {
-			return ErrInvalidFrontmatter
-		}
-		if fm == nil {
-			fm = map[string]interface{}{}
-		}
-
-		if req.Status != "" {
-			fm["status"] = req.Status
-		}
-		if req.Order != nil {
-			fm["order"] = *req.Order
-		}
-		if req.Tags != nil {
-			fm["tags"] = req.Tags
-		}
-
-		for _, key := range req.Unset {
-			delete(fm, key)
-		}
-		updatedFM, _ := yaml.Marshal(fm)
-		body := parts[2]
-		// [P2] Distinguish between omitted and empty body
-		if req.Content != nil {
-			body = "\n" + *req.Content
-		}
-		newContent = "---\n" + string(updatedFM) + "---" + body
-	} else {
-		// No frontmatter, just update content or add frontmatter if status, order, or tags provided
-		if req.Status != "" || req.Order != nil || req.Tags != nil {
-			fm := map[string]interface{}{}
-			if req.Status != "" {
-				fm["status"] = req.Status
-			}
-			if req.Order != nil {
-				fm["order"] = *req.Order
-			}
-			if req.Tags != nil {
-				fm["tags"] = req.Tags
-			}
-			fmBytes, _ := yaml.Marshal(fm)
-			// F26: default to the file's existing body, not "" — a drag (status
-			// + order, no content key) must not wipe a frontmatter-less file.
-			content := string(existing)
-			if req.Content != nil {
-				content = *req.Content
-			}
-			newContent = "---\n" + string(fmBytes) + "---\n" + content
-		} else if req.Content != nil {
-			newContent = *req.Content
-		} else {
-			newContent = string(existing)
-		}
+	original := string(existing)
+	if hasConflict(original) {
+		return ErrConflictFile
 	}
-
+	var newContent string
 	if req.Restore != nil {
 		if req.ExpectedHash == nil || !validRestore(existing, req.Restore) {
 			return ErrInvalidRestore
 		}
 		newContent = string(req.Restore)
+	} else {
+		newContent, err = updatedTaskText(original, req)
+		if err != nil {
+			return err
+		}
 	}
 	// Belt-and-braces: never let a computed-empty write clobber a non-empty file
 	// when nobody actually asked for an empty body (req.Content == nil means the
@@ -165,16 +117,15 @@ func (s *Store) applyWithHashLocked(req UpdateRequest, writtenHash *[32]byte) er
 		return ErrEmptyClobber
 	}
 
-	if err := ioutil.WriteFile(path, []byte(newContent), 0644); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+	if newContent != original {
+		if err := writeFileAtomic(path, []byte(newContent), 0644); err != nil {
+			return fmt.Errorf("write %s: %w", path, err)
+		}
 	}
 
-	task, err := ParseTask(path)
-	if err != nil {
-		return fmt.Errorf("parse %s: %w", path, err)
-	}
+	task := parseTask(path, []byte(newContent))
 	if writtenHash != nil {
-		*writtenHash = sha256.Sum256([]byte(newContent))
+		*writtenHash = task.Hash
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -199,9 +150,13 @@ func (s *Store) ApplyBatch(requests []UpdateRequest) error {
 // Callers can record guarded undo without a fallible post-write disk read.
 // On failure it returns no hashes and uses ApplyBatch's rollback behavior.
 func (s *Store) ApplyBatchWithHashes(requests []UpdateRequest) ([][32]byte, error) {
-	hashes := make([][32]byte, len(requests))
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
+	return s.applyBatchLocked(requests)
+}
+
+func (s *Store) applyBatchLocked(requests []UpdateRequest) ([][32]byte, error) {
+	hashes := make([][32]byte, len(requests))
 	if len(requests) == 1 {
 		if err := s.applyWithHashLocked(requests[0], &hashes[0]); err != nil {
 			return nil, err
@@ -214,7 +169,7 @@ func (s *Store) ApplyBatchWithHashes(requests []UpdateRequest) ([][32]byte, erro
 		if err != nil {
 			return nil, err
 		}
-		data, err := ioutil.ReadFile(path)
+		data, err := readRegularFile(path)
 		if err != nil {
 			return nil, err
 		}
@@ -227,13 +182,30 @@ func (s *Store) ApplyBatchWithHashes(requests []UpdateRequest) ([][32]byte, erro
 	for i, req := range requests {
 		if err := s.applyWithHashLocked(req, &hashes[i]); err != nil {
 			var rollbackErr error
-			for _, done := range requests[:i] {
-				path, _ := s.TaskPath(done.File)
-				rollbackErr = errors.Join(rollbackErr, ioutil.WriteFile(path, originals[done.File], 0644))
+			for j := i - 1; j >= 0; j-- {
+				file := requests[j].File
+				original, pending := originals[file]
+				if !pending {
+					continue
+				}
+				delete(originals, file)
+				path, _ := s.TaskPath(file)
+				current, readErr := readRegularFile(path)
+				if readErr != nil {
+					rollbackErr = errors.Join(rollbackErr, readErr)
+				} else if sha256.Sum256(current) != hashes[j] {
+					rollbackErr = errors.Join(rollbackErr, ErrChanged)
+				} else if !bytes.Equal(current, original) {
+					rollbackErr = errors.Join(rollbackErr, writeFileAtomic(path, original, 0644))
+				}
 			}
-			s.mu.Lock()
-			s.tasks = before.Tasks
-			s.mu.Unlock()
+			if rollbackErr == nil {
+				s.mu.Lock()
+				s.tasks = before.Tasks
+				s.mu.Unlock()
+			} else {
+				rollbackErr = errors.Join(rollbackErr, s.scanLocked())
+			}
 			return nil, errors.Join(err, rollbackErr)
 		}
 	}
@@ -242,16 +214,16 @@ func (s *Store) ApplyBatchWithHashes(requests []UpdateRequest) ([][32]byte, erro
 
 func restoreParts(data []byte) (map[string]interface{}, string, error) {
 	text := string(data)
-	parts := strings.SplitN(text, "---", 3)
+	parts, ok := splitFrontmatter(text)
 	fm := map[string]interface{}{}
 	body := text
-	if strings.HasPrefix(text, "---") && len(parts) == 3 {
-		if err := yaml.Unmarshal([]byte(parts[1]), &fm); err != nil {
+	if ok {
+		if err := yaml.Unmarshal([]byte(parts.yaml), &fm); err != nil {
 			return nil, "", err
 		}
-		body = parts[2]
+		body = parts.body
 	} else {
-		body = "\n" + body
+		body = strings.TrimPrefix(body, utf8BOM)
 	}
 	if fm == nil {
 		fm = map[string]interface{}{}
