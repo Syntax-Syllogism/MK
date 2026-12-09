@@ -42,6 +42,7 @@ snapshot of the task folder.
       "heading": "Write install notes",
       "content": "# Write install notes\n\nAdd the install steps...",
       "hash": "5c71b6416ea0eec842b20204ad70d11ee6e3fc5455f28fc3bf80513f583aacd7",
+      "lastCommit": "2026-12-01T14:03:00Z",
       "dependencies": {"design-task": "active"}
     }
   ],
@@ -62,11 +63,16 @@ snapshot of the task folder.
 | `tasks[].heading` | The first Markdown H1 outside fenced code blocks. Present only when the body has one. |
 | `tasks[].content` | The Markdown body, without the frontmatter. For a `CONFLICT` task, the whole raw file. |
 | `tasks[].hash` | SHA-256 hash of the raw task file, encoded as hex. |
+| `tasks[].lastCommit` | The committer date of the latest Git commit that touched the file, in UTC RFC 3339. Omitted when unknown. |
 | `tasks[].dependencies` | Dependency slugs mapped to `active`, `archived`, or `missing`. Present when there are dependencies. |
 | `tasks[].cycle` | True when the task belongs to a dependency cycle. Omitted otherwise. |
 | `tasks[].parseError` | Present only when the frontmatter could not be parsed. |
 | `docsDir` | The absolute path of the task folder. |
 | `archived` | An object whose keys are the `.md` file names directly in the archive folder (`archive_dir`, default `archive`), each set to `true`. Empty when nothing is archived, and `null` when the archive folder cannot be read. |
+
+`lastCommit` is recalculated when Git's `HEAD` changes, so a new commit appears
+in the next `GET /api/board` response. A commit does not send an `/api/events`
+message by itself.
 
 A file that contains Git conflict markers has `status` set to `CONFLICT`. See
 [Special cards](web-ui.md#special-cards).

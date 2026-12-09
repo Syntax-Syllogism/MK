@@ -8,18 +8,22 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Syntax-Syllogism/mk/internal/board"
+	"github.com/Syntax-Syllogism/mk/internal/gitlog"
 )
 
 type server struct {
 	store     *board.Store
+	commits   *gitlog.Cache
 	clientsMu sync.Mutex
 	clients   map[chan string]bool
 }
@@ -45,7 +49,11 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv := &server{store: store, clients: make(map[chan string]bool)}
+	srv := &server{
+		store:   store,
+		commits: gitlog.NewCache(store.Dir(), log.Printf),
+		clients: make(map[chan string]bool),
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	watchResult := make(chan error, 1)
@@ -293,16 +301,21 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	snapshot := s.store.Snapshot()
 	deps := board.AnalyzeDeps(snapshot.Tasks, snapshot.Archived)
+	dates := s.commits.Get(r.Context())
 	type webTask struct {
 		board.Task
 		Content      string            `json:"content"`
 		Hash         string            `json:"hash"`
 		Dependencies map[string]string `json:"dependencies,omitempty"`
 		Cycle        bool              `json:"cycle,omitempty"`
+		LastCommit   string            `json:"lastCommit,omitempty"`
 	}
 	tasks := make([]webTask, 0, len(snapshot.Tasks))
 	for _, task := range board.SortForTable(snapshot.Tasks, snapshot.Columns) {
 		entry := webTask{Task: task, Content: task.RawBody, Hash: hex.EncodeToString(task.Hash[:]), Cycle: deps.Cycles[task.File]}
+		if date, ok := dates[task.File]; ok {
+			entry.LastCommit = date.UTC().Format(time.RFC3339)
+		}
 		if len(task.DependsOn) > 0 {
 			entry.Dependencies = make(map[string]string, len(task.DependsOn))
 			for _, slug := range task.DependsOn {

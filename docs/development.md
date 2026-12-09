@@ -44,8 +44,10 @@ The test files cover these areas:
 
 - `internal/board/*_test.go`: parsing, config, writes, batches, guarded restores,
   snapshots, watching, ordering, filters, and dependencies.
-- `main_test.go`: the HTTP handlers and SSE, including error mapping and the
-  CONFLICT and OTHER write guards.
+- `internal/gitlog/*_test.go`: commit dates from Git history, the cache keyed by
+  `HEAD`, and folders outside a repository.
+- `main_test.go`: the HTTP handlers and SSE, including error mapping, the
+  CONFLICT and OTHER write guards, and `lastCommit` on `/api/board`.
 - `tui_test.go`: TUI flag errors, and that `-version` does not open a store.
 - `internal/tui/*_test.go`: layout, navigation, reloads, dependencies,
   preferences, terminal sizes, card actions, undo, the keymap help and command
@@ -80,8 +82,9 @@ UPDATE_GOLDEN=1 go test ./internal/tui -run TestSampleScreens
 Run `go test -race ./...` when you change the store or the TUI's
 concurrency.
 
-The JavaScript tests exercise Markdown, filters, modal saves and reloads, and
-drag request construction using Node's built-in test runner.
+The JavaScript tests exercise Markdown, filters, table sorting, the table status
+filter, saved table preferences, modal saves and reloads, and drag request
+construction using Node's built-in test runner.
 
 ```bash
 node --test board.test.cjs
@@ -123,6 +126,9 @@ Change `test-work-items/` only to add or change a QA scenario on purpose.
 - `tui.go` and `internal/tui/`: the terminal flags and the terminal board.
 - `internal/board/`: the shared task store, file writes, config, watching, and
   view helpers. See [Board store](board-store.md).
+- `internal/gitlog/`: Git commit dates for the web table's Latest commit column.
+  It stays outside `internal/board`, so the store never runs Git. See
+  [Board store](board-store.md#git-commit-dates).
 - `index.html` and `board.js` hold the web board, and `board.test.cjs` tests its script.
 - `docs/`: this documentation. It is also the site source for
   [the docs site](docs-site.md).

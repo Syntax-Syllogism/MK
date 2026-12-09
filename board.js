@@ -8,6 +8,8 @@ let state = {
   activeTags: new Set(),
   activeProjects: new Set(),
   activeEpics: new Set(),
+  tableSort: null,
+  activeStatuses: new Set(),
 };
 
 const render = () => {
@@ -18,6 +20,7 @@ const render = () => {
   if (state.view === "kanban") {
     kanbanView.classList.remove("hidden");
     tableView.classList.add("hidden");
+    renderStatusFilter();
     renderKanban();
   } else {
     kanbanView.classList.add("hidden");
@@ -556,30 +559,133 @@ const renderMarkdown = (md) => {
   );
 };
 
-const byStatusThenOrder = (a, b) => {
-  const as = a.status || "";
-  const bs = b.status || "";
-  if (as !== bs) return as.localeCompare(bs);
-  return 0;
+const taskSection = (task) => {
+  if (task.status === "CONFLICT") return "CONFLICT";
+  if (!task.parseError && state.columns.includes(task.status)) return task.status;
+  return "OTHER";
+};
+
+const tableSortKeys = new Set(["file", "project", "epic", "status", "tags", "lastCommit"]);
+const tableCollator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
+const tableDate = (value) => {
+  const timestamp = Date.parse(value);
+  return Number.isNaN(timestamp) ? null : timestamp;
+};
+
+const compareBy = ({ key, dir }) => {
+  const ranks = new Map(state.columns.map((status, index) => [status, index + 1]));
+  ranks.set("CONFLICT", 0);
+  ranks.set("OTHER", state.columns.length + 1);
+  const value = (task) => {
+    if (key === "status") return ranks.get(taskSection(task));
+    if (key === "lastCommit") return tableDate(task.lastCommit);
+    if (key === "tags") return (task.tags || []).join(", ") || null;
+    return task[key] || null;
+  };
+  const direction = dir === "asc" ? 1 : -1;
+  return ([a, aIndex], [b, bIndex]) => {
+    const av = value(a);
+    const bv = value(b);
+    if (av === null || bv === null) {
+      return Number(av === null) - Number(bv === null) || aIndex - bIndex;
+    }
+    const comparison = typeof av === "number" ? av - bv : tableCollator.compare(av, bv);
+    return direction * comparison || aIndex - bIndex;
+  };
+};
+
+const formatAgo = (iso, now = Date.now()) => {
+  const elapsed = now - Date.parse(iso);
+  const seconds = Math.floor(Math.abs(elapsed) / 1000);
+  if (seconds < 60) return "just now";
+  const units = [[31536000, "y"], [2592000, "mo"], [86400, "d"], [3600, "h"], [60, "m"]];
+  const [size, unit] = units.find(([size]) => seconds >= size);
+  const label = `${Math.floor(seconds / size)}${unit}`;
+  return elapsed < 0 ? `in ${label}` : `${label} ago`;
+};
+
+const latestCommitCell = (iso) => {
+  const timestamp = tableDate(iso);
+  if (timestamp === null) return "<td>—</td>";
+  return `<td title="${escapeHtml(new Date(timestamp).toLocaleString())}">${formatAgo(iso)}</td>`;
+};
+
+const saveTableStatuses = () => {
+  localStorage.setItem("mk.table.statuses", JSON.stringify([...state.activeStatuses]));
+};
+
+const renderStatusFilter = () => {
+  const taskSections = new Set(state.tasks.map(taskSection));
+  const statuses = new Set(state.columns);
+  if (taskSections.has("CONFLICT")) statuses.add("CONFLICT");
+  if (taskSections.has("OTHER")) statuses.add("OTHER");
+  const count = state.activeStatuses.size;
+  for (const status of state.activeStatuses) {
+    if (!statuses.has(status)) state.activeStatuses.delete(status);
+  }
+  if (count !== state.activeStatuses.size) saveTableStatuses();
+
+  const button = document.getElementById("status-filter-btn");
+  const selected = state.activeStatuses.size;
+  button.classList.toggle("active", selected > 0);
+  button.textContent = selected ? `Filter ▾ (${selected})` : "Filter ▾";
+  button.setAttribute("aria-label", selected ? `Filter by status (${selected} selected)` : "Filter by status");
+
+  const choices = document.getElementById("status-filter-options");
+  let inputs = [...choices.querySelectorAll("input")];
+  if (inputs.length !== statuses.size || [...statuses].some((status, index) => inputs[index].value !== status)) {
+    const focused = inputs.includes(document.activeElement) ? document.activeElement.value : null;
+    choices.innerHTML = [...statuses].map((status) =>
+      `<label><input type="checkbox" value="${escapeHtml(status)}"> ${escapeHtml(status)}</label>`,
+    ).join("");
+    inputs = [...choices.querySelectorAll("input")];
+    if (focused !== null) {
+      const next = inputs.find((input) => input.value === focused) || document.getElementById("status-filter-all");
+      next.focus();
+    }
+  }
+  for (const input of inputs) input.checked = state.activeStatuses.has(input.value);
+};
+
+const renderSortHeaders = () => {
+  for (const button of tableHead.querySelectorAll(".th-sort")) {
+    const dir = state.tableSort?.key === button.dataset.sortKey ? state.tableSort.dir : null;
+    const th = button.closest("th");
+    if (dir) th.setAttribute("aria-sort", dir === "asc" ? "ascending" : "descending");
+    else th.removeAttribute("aria-sort");
+    button.querySelector(".sort-ind").textContent = dir === "asc" ? "▲" : dir === "desc" ? "▼" : "";
+  }
 };
 
 const renderTable = () => {
+  renderStatusFilter();
+  renderSortHeaders();
   const body = document.getElementById("table-body");
-  const tasks = state.tasks.filter(isTaskVisible).sort(byStatusThenOrder);
+  const visible = state.tasks.map((task, index) => [task, index]).filter(([task]) => isTaskVisible(task));
+  const tasks = state.activeStatuses.size
+    ? visible.filter(([task]) => state.activeStatuses.has(taskSection(task)))
+    : visible;
+  if (state.tableSort) tasks.sort(compareBy(state.tableSort));
+  if (visible.length && !tasks.length) {
+    body.innerHTML = '<tr><td colspan="6">No tasks match the status filter.</td></tr>';
+    return;
+  }
   body.innerHTML = tasks
     .map(
-      (t) => `
+      ([t]) => `
           <tr data-file="${escapeHtml(t.file)}" style="cursor:pointer">
               <td>${escapeHtml(t.file)}</td>
               <td>${t.project ? escapeHtml(t.project) : "-"}</td>
               <td>${t.epic ? escapeHtml(t.epic) : "-"}</td>
               <td>${escapeHtml(t.status)}</td>
               <td>${escapeHtml((t.tags || []).join(", "))}</td>
+              ${latestCommitCell(t.lastCommit)}
           </tr>
       `,
     )
     .join("");
-  body.querySelectorAll("tr").forEach((row) => {
+  body.querySelectorAll("tr[data-file]").forEach((row) => {
     row.addEventListener("click", () => openCard(row.dataset.file));
   });
 };
@@ -646,7 +752,64 @@ if (localStorage.getItem("mk.filters.collapsed") === "1") {
   document.getElementById("filter-header").classList.add("collapsed");
 }
 
+const readTablePreference = (key) => {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+};
+
+const savedSort = readTablePreference("mk.table.sort");
+if (tableSortKeys.has(savedSort?.key) && ["asc", "desc"].includes(savedSort.dir)) {
+  state.tableSort = { key: savedSort.key, dir: savedSort.dir };
+}
+const savedStatuses = readTablePreference("mk.table.statuses");
+if (Array.isArray(savedStatuses)) {
+  state.activeStatuses = new Set(savedStatuses.filter((status) => typeof status === "string"));
+}
+
+const tableHead = document.getElementById("table-head");
+const statusButton = document.getElementById("status-filter-btn");
+const statusMenu = document.getElementById("status-filter-menu");
+const setStatusMenuOpen = (open) => {
+  statusMenu.hidden = !open;
+  statusButton.setAttribute("aria-expanded", String(open));
+};
+
+tableHead.addEventListener("click", (event) => {
+  const sortButton = event.target.closest(".th-sort");
+  if (sortButton) {
+    const key = sortButton.dataset.sortKey;
+    const current = state.tableSort;
+    if (current?.key !== key) state.tableSort = { key, dir: "asc" };
+    else state.tableSort = current.dir === "asc" ? { key, dir: "desc" } : null;
+    localStorage.setItem("mk.table.sort", JSON.stringify(state.tableSort));
+    renderTable();
+  } else if (event.target === statusButton) {
+    setStatusMenuOpen(statusMenu.hidden);
+    if (!statusMenu.hidden) document.getElementById("status-filter-all").focus();
+  } else if (event.target.id === "status-filter-all") {
+    state.activeStatuses.clear();
+    saveTableStatuses();
+    renderTable();
+  }
+});
+
+statusMenu.addEventListener("change", (event) => {
+  const { checked, value } = event.target;
+  if (checked) state.activeStatuses.add(value);
+  else state.activeStatuses.delete(value);
+  saveTableStatuses();
+  renderTable();
+});
+
+document.addEventListener("click", (event) => {
+  if (event.target !== statusButton && !statusMenu.contains(event.target)) setStatusMenuOpen(false);
+});
+
 const toggleView = () => {
+  if (state.view === "table") setStatusMenuOpen(false);
   state.view = state.view === "kanban" ? "table" : "kanban";
   render();
 };
@@ -720,6 +883,11 @@ evtSource.onerror = () => {
 };
 
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !statusMenu.hidden) {
+    setStatusMenuOpen(false);
+    statusButton.focus();
+    return;
+  }
   if (
     e.key === "Escape" &&
     !document

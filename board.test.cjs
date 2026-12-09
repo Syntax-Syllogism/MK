@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const source = readFileSync(join(__dirname, "board.js"), "utf8");
 
-function harness() {
+function harness(storage = new Map()) {
   const elements = new Map();
   const timers = new Map();
   const posts = [];
@@ -15,6 +15,8 @@ function harness() {
   const element = (id) => {
     if (!elements.has(id)) {
       const classes = new Set();
+      const attributes = new Map();
+      const listeners = new Map();
       elements.set(id, {
         value: "",
         classList: {
@@ -24,15 +26,24 @@ function harness() {
           contains: (value) => classes.has(value),
         },
         style: {},
+        hidden: id === "status-filter-menu",
         querySelectorAll: () => [],
+        setAttribute: (name, value) => attributes.set(name, value),
+        getAttribute: (name) => attributes.get(name) ?? null,
+        removeAttribute: (name) => attributes.delete(name),
+        addEventListener: (name, fn) => listeners.set(name, fn),
+        fire: (name, event) => listeners.get(name)(event),
       });
     }
     return elements.get(id);
   };
   const ctx = vm.createContext({
-    document: { getElementById: element },
+    document: { getElementById: element, addEventListener() {} },
     window: { addEventListener() {} },
-    localStorage: { getItem: () => null },
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
     EventSource: class {},
     fetch(url, options) {
       // Board refreshes are driven explicitly through refreshActiveCard.
@@ -73,6 +84,124 @@ test("Markdown escapes source markup and restricts link schemes", () => {
   assert.match(result, /<blockquote>a quote<\/blockquote>/);
   assert.match(result, /href="guide\.md"[^>]+rel="noopener noreferrer"/);
   assert.doesNotMatch(result, /href="data:/);
+});
+
+function tableFixture(storage) {
+  const { run, element } = harness(storage);
+  run(`
+    state.columns = ["TODO", "IN PROGRESS", "DONE", "WAITING"];
+    state.tasks = [
+      { file: "error.md", status: "CONFLICT" },
+      { file: "item10.md", project: "Project 2", epic: "Setup", status: "TODO", tags: ["red"], lastCommit: "2026-01-01T00:00:00Z" },
+      { file: "item2.md", project: "project 2", epic: "Art", status: "TODO", tags: ["blue"], lastCommit: "2025-01-01T00:00:00Z" },
+      { file: "progress.md", project: "Alpha", status: "IN PROGRESS" },
+      { file: "done.md", status: "DONE" },
+      { file: "broken.md", status: "TODO", parseError: "invalid" },
+      { file: "unknown.md", status: "CUSTOM" },
+    ];
+  `);
+  const table = () => element("table-body").innerHTML;
+  const files = () => Array.from(table().matchAll(/<tr data-file="([^"]+)"/g), (match) => match[1]);
+  const keys = ["file", "project", "epic", "status", "tags", "lastCommit"];
+  const buttons = keys.map((key) => ({
+    dataset: { sortKey: key },
+    closest: (selector) => selector === "th" ? element(`th-${key}`) : buttons[keys.indexOf(key)],
+    querySelector: () => element(`arrow-${key}`),
+  }));
+  element("table-head").querySelectorAll = () => buttons;
+  const sort = (key) => element("table-head").fire("click", { target: buttons[keys.indexOf(key)] });
+  const filter = (value, checked) => element("status-filter-menu").fire("change", { target: { value, checked } });
+  run("renderTable()");
+  return { run, files, table, sort, filter, element };
+}
+
+test("each table header cycles ascending, descending and server order", () => {
+  const { files, sort, element } = tableFixture();
+  const defaultOrder = ["error.md", "item10.md", "item2.md", "progress.md", "done.md", "broken.md", "unknown.md"];
+  assert.deepEqual(files(), defaultOrder);
+  const orders = {
+    file: [
+      ["broken.md", "done.md", "error.md", "item2.md", "item10.md", "progress.md", "unknown.md"],
+      ["unknown.md", "progress.md", "item10.md", "item2.md", "error.md", "done.md", "broken.md"],
+    ],
+    project: [
+      ["progress.md", "item10.md", "item2.md", "error.md", "done.md", "broken.md", "unknown.md"],
+      ["item10.md", "item2.md", "progress.md", "error.md", "done.md", "broken.md", "unknown.md"],
+    ],
+    status: [
+      defaultOrder,
+      ["broken.md", "unknown.md", "done.md", "progress.md", "item10.md", "item2.md", "error.md"],
+    ],
+  };
+  for (const key of ["epic", "tags", "lastCommit"]) {
+    const empty = ["error.md", "progress.md", "done.md", "broken.md", "unknown.md"];
+    orders[key] = [["item2.md", "item10.md", ...empty], ["item10.md", "item2.md", ...empty]];
+  }
+  for (const [key, [ascending, descending]] of Object.entries(orders)) {
+    const th = element(`th-${key}`);
+    const indicator = element(`arrow-${key}`);
+    sort(key);
+    assert.deepEqual(files(), ascending, key);
+    assert.equal(th.getAttribute("aria-sort"), "ascending");
+    assert.equal(indicator.textContent, "▲");
+    sort(key);
+    assert.deepEqual(files(), descending, key);
+    assert.equal(th.getAttribute("aria-sort"), "descending");
+    assert.equal(indicator.textContent, "▼");
+    sort(key);
+    assert.deepEqual(files(), defaultOrder, key);
+    assert.equal(th.getAttribute("aria-sort"), null);
+    assert.equal(indicator.textContent, "");
+  }
+});
+
+test("status filtering uses table sections and leaves Kanban and shared filters alone", () => {
+  const { run, files, table, filter, element } = tableFixture();
+  assert.equal(files().length, 7);
+  assert.match(element("status-filter-options").innerHTML, /value="CONFLICT".*value="OTHER"/);
+  filter("TODO", true);
+  filter("DONE", true);
+  assert.deepEqual(files(), ["item10.md", "item2.md", "done.md"]);
+  run("renderKanban()");
+  assert.match(element("kanban-view").innerHTML, /data-file="progress.md"/);
+  filter("CONFLICT", true);
+  filter("OTHER", true);
+  assert.deepEqual(files(), ["error.md", "item10.md", "item2.md", "done.md", "broken.md", "unknown.md"]);
+  element("table-head").fire("click", { target: { id: "status-filter-all", closest: () => null } });
+  assert.equal(files().length, 7);
+  filter("WAITING", true);
+  assert.match(table(), /colspan="6">No tasks match the status filter\./);
+  run('state.activeProjects.add("missing"); renderTable()');
+  assert.equal(table(), "");
+});
+
+test("table preferences round-trip and ignore malformed or obsolete entries", () => {
+  const storage = new Map();
+  const initial = tableFixture(storage);
+  initial.sort("file");
+  initial.filter("TODO", true);
+  const reloaded = tableFixture(storage);
+  assert.deepEqual(reloaded.files(), ["item2.md", "item10.md"]);
+  reloaded.run('state.view = "table"; render()');
+  assert.deepEqual(reloaded.files(), ["item2.md", "item10.md"]);
+  reloaded.run('state.columns = ["NEXT", "DONE"]; render()');
+  assert.equal(storage.get("mk.table.statuses"), "[]");
+  assert.equal(reloaded.files().length, 7);
+
+  storage.set("mk.table.sort", '{"key":"unknown","dir":"asc"}');
+  storage.set("mk.table.statuses", "[malformed]");
+  assert.equal(tableFixture(storage).run("state.tableSort"), null);
+  assert.equal(tableFixture(storage).run("state.activeStatuses.size"), 0);
+  storage.set("mk.table.sort", "[malformed]");
+  assert.equal(tableFixture(storage).run("state.tableSort"), null);
+});
+
+test("latest commit cells show a relative label, local tooltip and missing placeholder", () => {
+  const { run, table } = tableFixture();
+  assert.equal(run('formatAgo("2026-01-01T00:00:00Z", Date.parse("2026-01-04T00:00:00Z"))'), "3d ago");
+  const localDate = run('escapeHtml(new Date("2026-01-01T00:00:00Z").toLocaleString())');
+  assert.ok(table().includes(`<td title="${localDate}">`));
+  assert.match(table(), /<td>—<\/td>/);
 });
 
 test("filter labels escape text and attributes and use a click listener", () => {

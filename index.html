@@ -222,6 +222,50 @@
         text-align: left;
         font-size: 0.8rem;
       }
+      .th-sort,
+      #status-filter-btn,
+      #status-filter-all {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+      }
+      .table-view th[aria-sort] .sort-ind,
+      #status-filter-btn.active {
+        color: var(--accent);
+      }
+      .status-header {
+        position: relative;
+        white-space: nowrap;
+      }
+      #status-filter-btn {
+        margin-left: 0.35rem;
+        padding: 0.1rem 0.35rem;
+        border: 1px solid var(--border);
+        border-radius: 0.25rem;
+      }
+      .status-filter-menu {
+        position: absolute;
+        z-index: 1;
+        top: 100%;
+        left: 1rem;
+        min-width: max-content;
+        padding: 0.5rem;
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 0.25rem;
+      }
+      .status-filter-menu label {
+        display: block;
+        padding: 0.2rem 0.35rem;
+        font-weight: normal;
+        cursor: pointer;
+      }
+      #status-filter-all {
+        padding: 0.2rem 0.35rem;
+        text-decoration: underline;
+      }
       .hidden {
         display: none;
       }
@@ -514,13 +558,21 @@
 
       <div id="table-view" class="hidden">
         <table class="table-view">
-          <thead>
+          <thead id="table-head">
             <tr>
-              <th>File</th>
-              <th>Project</th>
-              <th>Epic</th>
-              <th>Status</th>
-              <th>Tags</th>
+              <th scope="col"><button type="button" class="th-sort" data-sort-key="file">File <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="th-sort" data-sort-key="project">Project <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="th-sort" data-sort-key="epic">Epic <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col" class="status-header">
+                <button type="button" class="th-sort" data-sort-key="status">Status <span class="sort-ind" aria-hidden="true"></span></button>
+                <button type="button" id="status-filter-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="status-filter-menu" aria-label="Filter by status">Filter ▾</button>
+                <div id="status-filter-menu" class="status-filter-menu" role="dialog" aria-label="Filter by status" hidden>
+                  <button type="button" id="status-filter-all">All</button>
+                  <div id="status-filter-options"></div>
+                </div>
+              </th>
+              <th scope="col"><button type="button" class="th-sort" data-sort-key="tags">Tags <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="th-sort" data-sort-key="lastCommit">Latest commit <span class="sort-ind" aria-hidden="true"></span></button></th>
             </tr>
           </thead>
           <tbody id="table-body"></tbody>

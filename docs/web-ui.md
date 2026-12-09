@@ -1,6 +1,6 @@
 ---
 title: Web board
-description: Use the browser board to move and reorder cards, edit tasks, filter, switch to the table view, and read special cards.
+description: Use the browser board to move and reorder cards, edit tasks, filter, sort the table view, and read special cards.
 ---
 
 # Web board
@@ -73,7 +73,8 @@ expanded. Click the `filters` header to collapse or expand it. MK remembers the
 choice in your browser.
 
 When a filter is active, the header shows a count such as `filters (2)`. Click
-its `×` to clear every filter at once.
+its `×` to clear the project, epic, and tag filters at once. It does not clear
+the table's [status filter](#table-view).
 
 Filters combine as follows: selections within one group match any of them, and
 selections across groups must all match.
@@ -81,8 +82,24 @@ selections across groups must all match.
 ## Table view
 
 Click `switch_view()` in the header to replace the board with a flat table of the
-visible tasks. The table shows file, project, epic, status, and tags. Rows are
-sorted by status, then by `order`. Column headers do not sort.
+visible tasks. Click any column heading to sort ascending, click it again to
+sort descending, and click a third time to restore the default. The default
+follows the configured column order, then each task's `order` within its column.
+Status sorts by column order, not alphabetically. CONFLICT comes first and OTHER
+comes last.
+
+**Latest commit** shows how long ago Git last committed a change to the task
+file. Hover over the value for the full date and time in your local time zone.
+A dash (—) appears when the file has no commit history or Git history is
+unavailable. Missing dates sort last in both directions. A commit by itself
+doesn't refresh the board. The date appears on the next board refresh, such as
+after a task file changes or you reload the page.
+
+Open **Filter** in the **Status** heading to select one or more statuses.
+Choose **All** to clear the selection. This filter applies only to the table
+and combines with the shared project, epic, and tag filters. The browser
+saves your table sort and status selection in local storage and retains them
+when the board refreshes.
 
 Click `switch_theme()` to switch between light and dark.
 

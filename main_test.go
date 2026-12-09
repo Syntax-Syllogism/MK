@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/Syntax-Syllogism/mk/internal/board"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Syntax-Syllogism/mk/internal/board"
+	"github.com/Syntax-Syllogism/mk/internal/gitlog"
 )
 
 func TestBroadcastDoesNotBlockOnSlowSSEClient(t *testing.T) {
@@ -398,6 +401,68 @@ func TestBoardHTTPResponse(t *testing.T) {
 	}
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/json" || response.DocsDir != store.Dir() || len(response.Tasks) != 1 || len(response.Columns) != 1 || response.Columns[0] != "TODO" {
 		t.Fatalf("response=%+v", response)
+	}
+}
+
+func TestBoardHTTPLastCommit(t *testing.T) {
+	for _, inRepo := range []bool{false, true} {
+		name := "outside Git"
+		if inRepo {
+			name = "committed and untracked"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTaskFile(t, dir, "card.md", "---\nstatus: TODO\n---\nbody")
+			const date = "2026-01-01T05:30:00+05:30"
+			if inRepo {
+				if _, err := exec.LookPath("git"); err != nil {
+					t.Skip("Git unavailable:", err)
+				}
+				git := func(args ...string) {
+					t.Helper()
+					cmd := exec.Command("git", args...)
+					cmd.Dir = dir
+					cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE="+date)
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("git %v: %v\n%s", args, err, out)
+					}
+				}
+				git("init")
+				git("add", "card.md")
+				git("-c", "user.name=MK test", "-c", "user.email=mk@example.test", "-c", "commit.gpgSign=false", "commit", "-m", "Add card")
+				writeTaskFile(t, dir, "untracked.md", "---\nstatus: TODO\n---\nbody")
+			}
+			store, err := board.Open(dir, board.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := &server{store: store, commits: gitlog.NewCache(store.Dir(), t.Logf)}
+			rec := httptest.NewRecorder()
+			srv.handleBoard(rec, httptest.NewRequest(http.MethodGet, "/api/board", nil))
+			var response struct {
+				Tasks []map[string]any `json:"tasks"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			wantCount := 1
+			if inRepo {
+				wantCount = 2
+			}
+			if rec.Code != http.StatusOK || len(response.Tasks) != wantCount {
+				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body)
+			}
+			for _, task := range response.Tasks {
+				date, present := task["lastCommit"]
+				if inRepo && task["file"] == "card.md" {
+					if date != "2026-01-01T00:00:00Z" {
+						t.Errorf("lastCommit = %v, want committer date in UTC RFC 3339", date)
+					}
+				} else if present {
+					t.Errorf("%s has unexpected lastCommit = %v", task["file"], date)
+				}
+			}
+		})
 	}
 }
 

@@ -165,7 +165,8 @@ The web adapter is in `serve.go`. The endpoints are documented in the
 [HTTP API](http-api.md) reference.
 
 Each server owns its store and SSE clients. `/api/board` serves task hashes
-and dependency states from the same snapshot. Archived dependencies are
+and dependency states from the same snapshot. The web server adds `lastCommit`
+from `internal/gitlog` outside the store. Archived dependencies are
 included in that analysis. `/api/update` accepts a hash as `expectedHash` and
 returns 409 when the file has changed or contains Git conflict markers.
 `/api/drop` delegates to `Store.Move`. It validates the destination and
@@ -177,3 +178,21 @@ nonblocking broadcasts coalesce duplicate notifications so a slow browser
 cannot stall the watcher. Browsers fetch the latest board after notification.
 Watcher termination is monitored alongside the HTTP server and causes
 `runServe` to return; cancellation closes the watcher on shutdown.
+
+## Git commit dates
+
+`internal/gitlog` supplies the `lastCommit` field of `/api/board`. It is not
+part of `board.Store`, so the store and the TUI never run Git.
+
+- `LastCommits(ctx, dir)` runs one `git log` for the task folder
+  (`--name-only -z --relative --no-renames`). It keeps the first, newest
+  committer date it sees for each file name. Paths that contain `/` are dropped.
+- `Cache` (created by `NewCache` in `serve.go`) reuses the map while
+  `git rev-parse HEAD` returns the same commit. Each `/api/board` request checks
+  `HEAD`, so a new commit takes effect on the next fetch.
+- Failures never fail the request. A repository without commits, or a Git exit
+  status of 1, counts as no history. Git missing, a 5-second timeout, or any
+  other Git error returns no dates, and the first such error is logged once. In
+  each case the affected tasks omit `lastCommit`.
+- The fsnotify watcher covers only the task folder, not `.git`, so a commit alone
+  sends no SSE `update`. The browser sees the new date after its next fetch.
