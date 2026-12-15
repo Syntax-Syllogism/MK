@@ -37,3 +37,6 @@ AGENTS.md
 bin/
 release.config.mjs
 loop.config.mjs
+
+# Private nightly-bot state (ss-maint bots)
+.ss-bot/

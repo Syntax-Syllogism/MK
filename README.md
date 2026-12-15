@@ -74,6 +74,9 @@ Full guides and the command reference are on the docs site:
 To work on MK itself, see [Development and smoke testing](docs/development.md).
 The documentation source is in [`docs/`](docs/README.md).
 
+From the repository root, run `bash scripts/go-test.sh` to apply the same Go
+test quarantine as CI. Plain `go test ./...` includes quarantined tests.
+
 ## License
 
 MK is available under the [MIT License](LICENSE).

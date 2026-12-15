@@ -204,3 +204,54 @@ func TestViewportBindingsAppearInHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestMouseScrollOverlay(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		enterOverlay func(*Model)
+	}{
+		{name: "help", enterOverlay: func(m *Model) { press(m, "?") }},
+		{name: "logs", enterOverlay: func(m *Model) { press(m, "!") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestModel(t)
+			m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+			tc.enterOverlay(m)
+			// Ensure overlay has enough content to scroll.
+			m.overlay.SetContent(strings.Repeat("line\n", 100))
+			m.overlay.GotoTop()
+
+			// MouseWheelUp should scroll up by 3.
+			m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+			if m.overlay.YOffset() != 0 {
+				t.Fatalf("wheel up at top must stay at 0, got %d", m.overlay.YOffset())
+			}
+			m.overlay.SetYOffset(10)
+			m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+			if m.overlay.YOffset() != 7 {
+				t.Fatalf("wheel up must scroll up 3 lines, got %d", m.overlay.YOffset())
+			}
+
+			// MouseWheelDown should scroll down by 3.
+			m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+			if m.overlay.YOffset() != 10 {
+				t.Fatalf("wheel down must scroll down 3 lines, got %d", m.overlay.YOffset())
+			}
+
+			// Other buttons must not scroll.
+			before := m.overlay.YOffset()
+			m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelLeft})
+			if m.overlay.YOffset() != before {
+				t.Fatal("wheel left must not scroll overlay")
+			}
+			m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelRight})
+			if m.overlay.YOffset() != before {
+				t.Fatal("wheel right must not scroll overlay")
+			}
+			m.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+			if m.overlay.YOffset() != before {
+				t.Fatal("click must not scroll overlay")
+			}
+		})
+	}
+}

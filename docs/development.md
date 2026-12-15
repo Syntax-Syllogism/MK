@@ -40,6 +40,14 @@ go test ./...
 go vet ./...
 ```
 
+CI and the aloop gate skip the Go tests listed in `.ss-bot/quarantine.json`,
+which the quarantine bot uses for tests it has found to be flaky. To apply the
+same skip locally, run `bash scripts/go-test.sh`. It passes the listed names to
+`go test -skip`, and a missing or empty file skips nothing. CI also runs the
+quarantined tests in a separate step that cannot fail the build. Plain
+`go test ./...` runs every test, quarantined or not. The quarantine file is
+maintained by `ss-maint bot`; edit it by hand only to release a test you fixed.
+
 The test files cover these areas:
 
 - `internal/board/*_test.go`: parsing, config, writes, batches, guarded restores,
@@ -53,6 +61,8 @@ The test files cover these areas:
   preferences, terminal sizes, card actions, undo, the keymap help and command
   palette, the scrollable filter panel and chip find, and a check that keys
   which don't write never modify task files.
+- `scripts/quarantine_test.go`: the quarantine command's output for a missing,
+  empty, or mixed-adapter quarantine file, regex escaping, and a malformed file.
 
 Run the search and mouse checks alone with:
 

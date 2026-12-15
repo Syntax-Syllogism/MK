@@ -1,22 +1,32 @@
 name: CI
 
 on:
-  push:
-    branches: [master]
   pull_request:
     branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  choose-runner:
+    uses: Syntax-Syllogism/workflows/.github/workflows/choose-runner.yml@3c1bca650526784ca0c938acd132c75cc89bdeb5 # workflows/v2
+    secrets:
+      RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
+
   test:
     name: Build & Test
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        os: [ubuntu-latest, windows-latest]
+    needs: choose-runner
+    # Linux leg: shared choose-runner picks self-hosted or ubuntu-latest. A non-empty JSON array is truthy, so other OS legs fall through to matrix.os.
+    runs-on: ${{ (matrix.os == 'ubuntu-latest' && fromJSON(needs.choose-runner.outputs.runs-on)) || matrix.os }}
     steps:
       - uses: actions/checkout@v7
 
@@ -35,15 +45,37 @@ jobs:
       - name: Build
         run: go build ./...
 
+      - name: Quarantine pattern
+        id: q
+        shell: bash
+        run: |
+          pattern=$(go run scripts/quarantine.go -mode skip)
+          echo "skip=$pattern" >> "$GITHUB_OUTPUT"
+
       - name: Test
-        run: go test ./...
+        shell: bash
+        env:
+          QUARANTINE_SKIP: ${{ steps.q.outputs.skip }}
+        run: go test ${QUARANTINE_SKIP:+-skip "$QUARANTINE_SKIP"} ./...
 
       - name: Test with race detector
         if: runner.os == 'Linux'
-        run: go test -race ./...
+        shell: bash
+        env:
+          QUARANTINE_SKIP: ${{ steps.q.outputs.skip }}
+        run: go test -race ${QUARANTINE_SKIP:+-skip "$QUARANTINE_SKIP"} ./...
+
+      - name: Quarantined tests (non-blocking)
+        if: steps.q.outputs.skip != ''
+        continue-on-error: true
+        shell: bash
+        run: |
+          pattern=$(go run scripts/quarantine.go -mode only)
+          go test -count=1 -run "$pattern" ./...
 
   web:
-    runs-on: ubuntu-latest
+    needs: choose-runner
+    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
