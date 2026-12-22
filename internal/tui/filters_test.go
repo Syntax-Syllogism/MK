@@ -282,10 +282,11 @@ func TestFilterManySelectionsStayWithinBudget(t *testing.T) {
 	for _, value := range values {
 		m.filter.Tags[value] = true
 	}
+	m.View()
 	for _, value := range values {
 		m.filterFocus[2] = value
 		m.ensureFilterFocus()
-		if !strings.Contains(ansi.Strip(m.View().Content), "["+value+"]") {
+		if !strings.Contains(ansi.Strip(m.filterView()), "["+value+"]") {
 			t.Fatalf("selected %s is hidden", value)
 		}
 		g := m.filterLayout(2)

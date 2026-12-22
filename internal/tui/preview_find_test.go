@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/cursor"
 	tea "charm.land/bubbletea/v2"
 	"github.com/Syntax-Syllogism/mk/internal/board"
 	"github.com/charmbracelet/x/ansi"
@@ -24,6 +25,18 @@ func findBody(t *testing.T, body string) *Model {
 func findQuery(m *Model, query string) {
 	m.preview.find.input.SetValue(query)
 	m.updatePreviewFindInput(nil)
+}
+
+// pressFindRune types a rune into the preview-find input. Unlike press, it
+// does not execute the returned command: press runs the command for "r"
+// synchronously because on the board that is the rescan command, but inside
+// the find input "r" is text and the command is the cursor blink, which
+// blocks for its 530ms blink interval when executed synchronously. Instead
+// feed the cursor blink message through Update, as the runtime delivers it
+// after the blink command completes, and discard the next blink command.
+func pressFindRune(m *Model, r rune) {
+	m.Update(tea.KeyPressMsg{Text: string(r), Code: r})
+	m.Update(cursor.Blink())
 }
 func assertFindGeometry(t *testing.T, m *Model) {
 	t.Helper()
@@ -46,7 +59,7 @@ func TestPreviewFindInputAndNavigation(t *testing.T) {
 				t.Fatal("opener did not start independent find")
 			}
 			for _, r := range "hello" {
-				press(m, string(r))
+				pressFindRune(m, r)
 			}
 			f := m.preview.find
 			if len(f.matches) != 3 || f.active != 0 {
@@ -72,9 +85,14 @@ func TestPreviewFindInputAndNavigation(t *testing.T) {
 			if m.mode != modePreview || f.query != "hello" || !f.input.Focused() {
 				t.Fatal("help lost find")
 			}
+			m.Update(tea.WindowSizeMsg{Width: 32, Height: 8})
+			press(m, "enter")
+			if f.active != 0 {
+				t.Fatal("tiny viewport navigation wrap")
+			}
 			findQuery(m, "")
 			for _, r := range "qr!ety/" {
-				press(m, string(r))
+				pressFindRune(m, r)
 			}
 			if f.query != "qr!ety/" || m.tags != nil || m.mode != modePreview {
 				t.Fatal("action keys escaped input")

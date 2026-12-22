@@ -1,8 +1,5 @@
 name: Docs site
 
-# Pull request builds need access to the private @syntax-syllogism/docs-theme
-# package on GitHub Packages. The publish job below inherits secrets. Pull
-# request builds, including forks, have no package access configured.
 on:
   push:
     branches: [master, release]
@@ -15,9 +12,10 @@ jobs:
     # mirror, and this workflow also fires on master. Only the mirror's release
     # branch may publish the docs site.
     if: github.repository == 'Syntax-Syllogism/MK' && github.ref == 'refs/heads/release'
-    uses: Syntax-Syllogism/workflows/.github/workflows/docs-publish.yml@workflows/v1
+    uses: Syntax-Syllogism/workflows/.github/workflows/docs-publish.yml@workflows/v3
     with:
       tool_slug: 'mk'
       public_repo: 'Syntax-Syllogism/MK'
       site_repo: 'Syntax-Syllogism/Syntax-Syllogism.github.io'
-    secrets: inherit
+    secrets:
+      SITE_PAGES_TOKEN: ${{ secrets.SITE_PAGES_TOKEN }}

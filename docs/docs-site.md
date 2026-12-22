@@ -21,19 +21,26 @@ npm ci
 npm run dev
 ```
 
-The docs site needs Node `>=22.12.0`. Check your Node version first.
+The docs site needs Node `>=22.23.4`, the minimum that Astro 7 requires. Check
+your Node version first.
 
 `npm run build` makes the production build and checks every internal link.
 `npm run preview` serves the finished build. Output goes to `docs-site/dist/`,
 which Git ignores. The build fails if a link is broken, or if a page is missing
 its `title` or `description`.
 
+`npm test` runs the build, then `docs-theme.test.mjs`. That test checks that
+every locked package resolves from the public npm registry, and that the built
+site loads its fonts locally. Run it before you commit changes to `docs/` or
+`docs-site/`, because pull request CI doesn't run the docs site.
+
 `docs-site/astro.config.mjs` sets the base path, the explicit sidebar, and the
 shared theme. `docs-site/src/content.config.ts` loads `../docs` and maps
 `docs/README.md` to the site index. Keep both files small. The theme,
 Starlight styling, and Markdown link rewriting come from
 `@syntax-syllogism/docs-theme`. The shared favicon is committed at
-`docs-site/public/ss-wordmark.svg`.
+`docs-site/public/ss-wordmark.svg`. The theme is a public npm package, so
+`npm ci` needs no registry token.
 
 The Go build and tests don't read `docs-site/`, so the two can be checked
 separately.
@@ -59,7 +66,8 @@ separately.
 `.github/workflows/docs.yml` runs the shared docs-publish workflow. It runs only
 on the `release` branch of the public `Syntax-Syllogism/MK` repository. Pushes
 to the private repository skip the job. The workflow builds the site and
-deploys only its `mk/docs/` folder to `Syntax-Syllogism.github.io`.
+deploys only its `mk/docs/` folder to `Syntax-Syllogism.github.io`. Publishing
+uses the `SITE_PAGES_TOKEN` secret, which `docs.yml` passes by name.
 
 The release configuration's `docsLinkBase` lets the release tool keep the
 GitHub links in `docs/` pointing at the release it ships. Build the docs site

@@ -29,6 +29,13 @@ embeds the page and its script at compile time. Restart `go run .` after you
 edit either file. Only task files
 and `.kanban.yml` are watched live.
 
+The shared Syntax & Syllogism stylesheet and fonts in `ui/` are copied from the
+[docs-theme](https://github.com/Syntax-Syllogism/docs-theme) package; don't edit them
+here. Run `scripts/sync-ui.sh` to copy them from a docs-theme checkout next to
+this repo (or set `SS_UI_SOURCE`), or `scripts/sync-ui.sh --npm` to copy them from
+the release pinned in the script. CI runs `scripts/sync-ui.sh --npm --check` and
+fails if `ui/` has drifted.
+
 `main.go` declares the `version`, `commit`, and `date` variables that GoReleaser
 sets with `-ldflags`. The [GoReleaser config](https://github.com/Syntax-Syllogism/MK/blob/master/.goreleaser.yaml)
 builds the package from `.`, which includes `serve.go` and `tui.go`.
@@ -103,6 +110,9 @@ node --test board.test.cjs
 CI runs them on Linux. For browser rendering and native drag interactions, use
 the smoke test below.
 
+The docs site has its own checks, `cd docs-site && npm test`. Pull request CI
+doesn't run them. See [Documentation site](docs-site.md).
+
 ## Manual smoke testing
 
 [`test-work-items/`](https://github.com/Syntax-Syllogism/MK/blob/master/test-work-items)
@@ -140,6 +150,8 @@ Change `test-work-items/` only to add or change a QA scenario on purpose.
   It stays outside `internal/board`, so the store never runs Git. See
   [Board store](board-store.md#git-commit-dates).
 - `index.html` and `board.js` hold the web board, and `board.test.cjs` tests its script.
+- `ui/`: the shared stylesheet and fonts, served at `/ui/`. `scripts/sync-ui.sh`
+  updates them.
 - `docs/`: this documentation. It is also the site source for
   [the docs site](docs-site.md).
 - `docs-site/`: the Astro project that builds the docs site. It only renders

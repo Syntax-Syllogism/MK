@@ -45,8 +45,8 @@ below.
 
 Click a card to open it. The modal has two tabs:
 
-- **PREVIEW** shows the rendered Markdown. It opens first.
-- **EDIT** shows the raw Markdown. Edits save about a second after you stop
+- **Preview** shows the rendered Markdown. It opens first.
+- **Edit** shows the raw Markdown. Edits save about a second after you stop
   typing. The header shows `typing...`, `saving...`, and `saved` as this happens.
 
 Manage tags in the footer of the modal. Type a tag and press Enter to add it.
@@ -54,12 +54,12 @@ Click the `×` on a tag to remove it. Tag changes save at once.
 
 `status` and `order` cannot be edited in the modal. Drag the card to change them.
 
-Close the modal with the `close()` button, the Escape key, or a click outside the
+Close the modal with the **Close** button, the Escape key, or a click outside the
 card. Closing saves pending edits and keeps the editor open if a save fails.
 If the file changes on disk, an open card refreshes automatically while the
 editor is clean. If you have unsaved edits, MK keeps your draft visible and
 prompts you to copy it before discarding it and reopening the card. The
-`copy path to file` button copies the card's file path.
+**Copy path** button copies the card's file path.
 
 ## Dependencies
 
@@ -81,8 +81,8 @@ selections across groups must all match.
 
 ## Table view
 
-Click `switch_view()` in the header to replace the board with a flat table of the
-visible tasks. Click any column heading to sort ascending, click it again to
+Choose **Table** in the header's Board/Table switch to replace the board with a
+flat table of the visible tasks. Click any column heading to sort ascending, click it again to
 sort descending, and click a third time to restore the default. The default
 follows the configured column order, then each task's `order` within its column.
 Status sorts by column order, not alphabetically. CONFLICT comes first and OTHER
@@ -101,7 +101,8 @@ and combines with the shared project, epic, and tag filters. The browser
 saves your table sort and status selection in local storage and retains them
 when the board refreshes.
 
-Click `switch_theme()` to switch between light and dark.
+The sun/moon button in the header switches between light and dark. MK starts in
+your system's color scheme and remembers your choice in the browser.
 
 ## Special cards
 

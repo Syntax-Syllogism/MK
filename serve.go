@@ -8,10 +8,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime"
 	"net"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,6 +102,7 @@ func (s *server) handler(host string, port int) http.Handler {
 	mux.HandleFunc("/api/drop", s.handleDrop)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/board.js", serveBoardScript)
+	mux.HandleFunc("/ui/", serveUI)
 	mux.HandleFunc("/", serveIndex)
 
 	portText := strconv.Itoa(port)
@@ -351,6 +354,28 @@ func serveIndex(w http.ResponseWriter, r *http.Request) {
 
 func serveBoardScript(w http.ResponseWriter, r *http.Request) {
 	serveEmbedded(w, "board.js", "text/javascript; charset=utf-8")
+}
+
+// uiTypes lists what /ui/ serves: the shared S&S stylesheet, its fonts and
+// their licenses (vendored from docs-theme by scripts/sync-ui.sh).
+var uiTypes = map[string]string{
+	".css":   "text/css; charset=utf-8",
+	".woff2": "font/woff2",
+	".txt":   "text/plain; charset=utf-8",
+}
+
+func serveUI(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	contentType, ok := uiTypes[path.Ext(name)]
+	if !ok || path.Clean(name) != name || !fs.ValidPath(name) {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := fs.Stat(indexHTML, name); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	serveEmbedded(w, name, contentType)
 }
 
 func serveEmbedded(w http.ResponseWriter, name, contentType string) {

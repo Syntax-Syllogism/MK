@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+### Changed
+
+- The web board uses the shared Syntax & Syllogism look: the same colors, buttons, tables, and dialogs as other Syntax & Syllogism apps
+- The web board's fonts are bundled in the binary, so the page loads no remote assets
+- Changing a board filter is faster because the whole board no longer re-renders on each selection
+
 ## [0.5.1] - 2026-12-15
 
 ### Changed

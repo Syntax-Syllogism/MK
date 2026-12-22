@@ -255,3 +255,46 @@ func TestMouseScrollOverlay(t *testing.T) {
 		})
 	}
 }
+
+func TestMouseScrollPreview(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.snap.Tasks[0].Content = strings.Repeat("Preview line.\n\n", 100)
+	m.openPreview(m.snap.Tasks[0].File)
+	m.mode = modePreview
+	m.prevMode = modeBoard
+	m.preview.viewport.GotoTop()
+
+	// MouseWheelUp at top must stay at 0.
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if m.preview.viewport.YOffset() != 0 {
+		t.Fatalf("wheel up at top must stay at 0, got %d", m.preview.viewport.YOffset())
+	}
+
+	// MouseWheelDown should scroll down by 3.
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if m.preview.viewport.YOffset() != 3 {
+		t.Fatalf("wheel down must scroll down 3 lines, got %d", m.preview.viewport.YOffset())
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if m.preview.viewport.YOffset() != 6 {
+		t.Fatalf("second wheel down must scroll down 3 more lines, got %d", m.preview.viewport.YOffset())
+	}
+
+	// MouseWheelUp should scroll up by 3.
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if m.preview.viewport.YOffset() != 3 {
+		t.Fatalf("wheel up must scroll up 3 lines, got %d", m.preview.viewport.YOffset())
+	}
+
+	// Other buttons must not scroll.
+	before := m.preview.viewport.YOffset()
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelLeft})
+	if m.preview.viewport.YOffset() != before {
+		t.Fatal("wheel left must not scroll preview")
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelRight})
+	if m.preview.viewport.YOffset() != before {
+		t.Fatal("wheel right must not scroll preview")
+	}
+}

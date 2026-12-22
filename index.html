@@ -1,159 +1,138 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MK // Markdown Kanban</title>
+    <title>MK · Syntax &amp; Syllogism</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%23fa4989' stroke-width='1.5'%3E%3Ccircle cx='12' cy='16' r='9'/%3E%3Ccircle cx='20' cy='16' r='9'/%3E%3Cg fill='%23fa4989' stroke='none'%3E%3Ccircle cx='16' cy='13.5' r='1.1'/%3E%3Ccircle cx='14.5' cy='18' r='1.1'/%3E%3Ccircle cx='17.5' cy='18' r='1.1'/%3E%3C/g%3E%3C/svg%3E"
+    />
+    <script>
+      // Before first paint. Same rules and storage key as syntax-syllogism.com:
+      // a stored choice, else the system preference, else dark.
+      (() => {
+        let stored = null;
+        try {
+          stored = localStorage.getItem("theme");
+        } catch {}
+        const light =
+          stored === "light" ||
+          (stored !== "dark" && window.matchMedia("(prefers-color-scheme: light)").matches);
+        document.documentElement.classList.toggle("dark", !light);
+      })();
+    </script>
+    <!-- Shared S&S app UI, vendored from docs-theme (scripts/sync-ui.sh). -->
+    <link rel="stylesheet" href="/ui/fonts.css" />
+    <link rel="stylesheet" href="/ui/ui.css" />
     <style>
-      @import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap");
-
-      :root {
-        --bg-primary: #f8fafc;
-        --bg-card: #ffffff;
-        --text-main: #334155;
-        --text-dim: #64748b;
-        --accent: #6366f1;
-        --border: #e2e8f0;
-        --shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);
-        --radius: 1.5rem;
-        --font: "JetBrains Mono", monospace;
+      /* MK-only rules. Tokens and components come from ui.css (accent: pink). */
+      .hidden {
+        display: none !important;
       }
 
-      body.dark {
-        --bg-primary: #272822;
-        --bg-card: #3e3d32;
-        --text-main: #f8f8f2;
-        --text-dim: #75715e;
-        --accent: #f92672;
-        --border: #49483e;
-        --mk-blue: #66d9ef;
-        --mk-yellow: #e6db74;
-      }
-
-      * {
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0;
-      }
-
-      body {
-        font-family: var(--font);
-        background-color: var(--bg-primary);
-        color: var(--text-main);
-        transition: all 0.3s ease;
-        line-height: 1.5;
-        padding: 2rem;
-      }
-
-      header {
-        max-width: 1600px;
-        margin: 0 auto 3rem;
+      .header-actions {
         display: flex;
-        justify-content: space-between;
         align-items: center;
+        gap: 0.75rem;
       }
 
-      h1, h2, h3 {
-        padding-top: .5rem;
-        padding-bottom: .5rem;
+      /* Filters */
+      #filter-header-row {
+        margin-bottom: 1rem;
       }
-
-      li {
-        margin-left: 1rem;
-      }
-
-      .logo {
-        font-size: 1.25rem;
-        font-weight: 700;
-        display: flex;
+      #filter-header {
+        display: inline-flex;
         align-items: center;
         gap: 0.5rem;
-      }
-      .logo-dot {
-        width: 12px;
-        height: 12px;
-        border-radius: 50%;
-        background: var(--accent);
-      }
-
-      .btn {
-        padding: 0.5rem 1rem;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--bg-card);
-        color: var(--text-main);
-        font-family: var(--font);
-        font-size: 0.75rem;
-        font-weight: 700;
         cursor: pointer;
-        transition: all 0.2s;
       }
-      .btn:hover {
-        transform: translateY(-2px);
-        box-shadow: var(--shadow);
+      #filter-header:hover {
+        color: var(--ss-accent);
+      }
+      #filter-chevron {
+        display: inline-block;
+        font-size: 0.625rem;
+      }
+      #filter-header.collapsed #filter-chevron {
+        transform: rotate(-90deg);
+      }
+      #filter-clear {
+        padding: 0 0.25rem;
+        font-weight: 700;
+      }
+      #filter-clear:hover {
+        color: var(--ss-accent);
+      }
+      #filter-region {
+        margin-bottom: 2rem;
+      }
+      #filter-region.collapsed {
+        display: none;
+      }
+      .filter-container {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 0.5rem;
+      }
+      .filter-label {
+        min-width: 5.5rem;
+        color: var(--ss-muted);
+        font: 400 0.75rem var(--ss-mono);
       }
 
+      /* Board: one row of columns; scrolls sideways when they do not fit. */
       main {
-        max-width: 1600px;
-        margin: 0 auto;
+        padding-bottom: 3rem;
       }
-
       .board {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-        gap: 2rem;
+        grid-auto-columns: minmax(16rem, 1fr);
+        grid-auto-flow: column;
+        gap: 1.5rem;
         align-items: start;
+        overflow-x: auto;
+        padding-bottom: 0.5rem;
       }
-
       .column {
         display: flex;
         flex-direction: column;
-        gap: 1rem;
+        min-width: 0;
       }
       .column-header {
-        font-size: 0.75rem;
-        font-weight: 700;
-        padding: 0 1rem;
-        opacity: 0.5;
-        text-transform: uppercase;
-        letter-spacing: 0.1em;
-        margin-bottom: 0.5rem;
+        padding-bottom: 0.5rem;
+        border-bottom: 1px solid var(--ss-card);
       }
-
       .card-list {
-        min-height: 500px;
         display: flex;
         flex-direction: column;
-        gap: 1rem;
-        padding: 1rem;
-        border-radius: var(--radius);
-        transition: background 0.2s;
-        border: 2px dashed transparent;
+        gap: 0.75rem;
+        min-height: 20rem;
+        margin-top: 0.75rem;
+        padding: 0.25rem;
+        border: 1px dashed transparent;
+        border-radius: 0.75rem;
+        transition: border-color 0.15s;
       }
       .card-list.drag-over {
-        background: rgba(99, 102, 241, 0.05);
-        border-color: var(--accent);
+        border-color: var(--ss-accent);
       }
-
       .card {
-        background: var(--bg-card);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 1.5rem;
-        box-shadow: var(--shadow);
-        cursor: pointer;
-        transition: transform 0.2s;
         min-width: 0;
+        cursor: pointer;
       }
       .card.dragging {
         opacity: 0.4;
       }
       .card.conflict {
-        border-color: #ef4444;
-        background: rgba(239, 68, 68, 0.1);
+        border-color: var(--ss-orange);
       }
       .card.conflict .card-epic {
-        color: #ef4444;
+        color: var(--ss-orange);
+        font-weight: 700;
       }
       .card-project,
       .card-epic,
@@ -162,417 +141,201 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      .card-project,
+      .card-epic {
+        color: var(--ss-muted);
+        font: 400 0.6875rem/1.5 var(--ss-mono);
+      }
       .card-title {
-        font-size: 0.9rem;
-        font-weight: 500;
-        margin-bottom: 1rem;
+        margin: 0.25rem 0 0.75rem;
+        font-size: 0.9375rem;
+        font-weight: 600;
       }
-      .card-tags {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-      }
-      .tag {
-        font-size: 0.6rem;
-        padding: 0.2rem 0.6rem;
-        border-radius: 1rem;
-        background: var(--border);
-        opacity: 0.8;
-      }
-      .card-deps {
+      .card-tags,
+      .card-deps,
+      .modal-tags {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 0.5rem;
+        gap: 0.375rem;
+      }
+      .card-deps {
         margin-top: 0.5rem;
-      }
-      .dep {
-        font: inherit;
-        font-size: 0.6rem;
-        padding: 0.2rem 0.6rem;
-        border: 0;
-        border-radius: 1rem;
-        background: var(--accent);
-        color: white;
-        cursor: pointer;
-      }
-      .dep-missing,
-      .dep-cycle {
-        background: rgba(239, 68, 68, 0.1);
-        color: #ef4444;
       }
       .dep-missing {
         cursor: help;
       }
-      .dep-cycle {
-        font-size: 0.6rem;
-        padding: 0.2rem 0.6rem;
-        border-radius: 1rem;
-      }
 
-      .table-view {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 1rem;
-      }
-      .table-view th,
-      .table-view td {
-        padding: 1rem;
-        border-bottom: 1px solid var(--border);
-        text-align: left;
-        font-size: 0.8rem;
-      }
-      .th-sort,
-      #status-filter-btn,
-      #status-filter-all {
-        font: inherit;
-        color: inherit;
-        background: transparent;
-        border: 0;
+      /* Table */
+      .table-view tbody tr[data-file] {
         cursor: pointer;
       }
-      .table-view th[aria-sort] .sort-ind,
-      #status-filter-btn.active {
-        color: var(--accent);
+      .table-view td:first-child {
+        font-weight: 600;
+      }
+      .table-view td:nth-child(n + 4) {
+        color: var(--ss-muted);
+        font: 400 0.75rem/1rem var(--ss-mono);
       }
       .status-header {
         position: relative;
-        white-space: nowrap;
       }
       #status-filter-btn {
-        margin-left: 0.35rem;
-        padding: 0.1rem 0.35rem;
-        border: 1px solid var(--border);
-        border-radius: 0.25rem;
+        margin-left: 0.5rem;
       }
       .status-filter-menu {
         position: absolute;
         z-index: 1;
         top: 100%;
-        left: 1rem;
-        min-width: max-content;
-        padding: 0.5rem;
-        background: var(--bg-card);
-        border: 1px solid var(--border);
-        border-radius: 0.25rem;
-      }
-      .status-filter-menu label {
-        display: block;
-        padding: 0.2rem 0.35rem;
-        font-weight: normal;
-        cursor: pointer;
+        left: 0.75rem;
       }
       #status-filter-all {
-        padding: 0.2rem 0.35rem;
-        text-decoration: underline;
-      }
-      .hidden {
-        display: none;
+        padding: 0.25rem 0.375rem;
       }
 
-      /* Status Indicator */
-      .status {
-        font-size: 0.6rem;
-        font-weight: 700;
-        opacity: 0.4;
-        text-transform: uppercase;
+      /* Card dialog */
+      .modal {
+        width: min(56rem, calc(100vw - 2rem));
+        height: 85vh;
       }
-      .status.syncing {
-        color: var(--accent);
-        opacity: 1;
+      .modal-heading {
+        min-width: 0;
       }
-      .status.error {
-        color: #ef4444;
-        opacity: 1;
-      }
-
-      /* Filter */
-      #filter-header-row {
-        max-width: 1600px;
-        margin: 0 auto 1rem;
-      }
-      #filter-header {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.5rem;
-        cursor: pointer;
-        font-size: 0.7rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        padding: 0.5rem 1rem;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--bg-card);
-        color: var(--text-main);
-        transition: all 0.2s;
-      }
-      #filter-header:hover {
-        transform: translateY(-2px);
-        box-shadow: var(--shadow);
-      }
-      #filter-chevron {
-        display: inline-block;
-        font-size: 0.6rem;
-        transition: transform 0.2s;
-      }
-      #filter-header.collapsed #filter-chevron {
-        transform: rotate(-90deg);
-      }
-      #filter-clear {
-        cursor: pointer;
-        opacity: 0.6;
-        font-weight: 700;
-      }
-      #filter-clear:hover {
-        opacity: 1;
-        color: var(--accent);
-      }
-      #filter-region.collapsed {
-        display: none;
-      }
-      .filter-container {
-        max-width: 1600px;
-        margin: 0 auto 2rem;
+      .modal-actions {
         display: flex;
-        gap: 0.5rem;
-        flex-wrap: wrap;
         align-items: center;
+        gap: 0.5rem;
       }
-      .filter-label {
-        font-size: 0.7rem;
-        font-weight: 700;
-        opacity: 0.5;
+      #save-indicator {
         margin-right: 0.5rem;
       }
-      .filter-chip {
-        font-size: 0.65rem;
-        padding: 0.2rem 0.8rem;
-        border-radius: 1rem;
-        border: 1px solid var(--border);
-        background: var(--bg-card);
-        cursor: pointer;
-        transition: all 0.2s;
-        opacity: 0.6;
-      }
-      .filter-chip.active {
-        opacity: 1;
-        background: var(--accent);
-        color: white;
-        border-color: var(--accent);
-      }
-
-      /* Modal */
-      .modal-overlay {
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.5);
-        backdrop-filter: blur(4px);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 100;
-      }
-      .modal {
-        background: var(--bg-card);
-        width: 90%;
-        max-width: 900px;
-        height: 85vh;
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-        border: 1px solid var(--border);
-      }
-      .modal-footer {
-        padding: 1rem 1.5rem;
-        border-top: 1px solid var(--border);
-        display: flex;
-        justify-content: flex-end;
-        align-items: center;
-        gap: 1rem;
-        background: rgba(0, 0, 0, 0.02);
-      }
-      .tag-input-container {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        background: var(--bg-primary);
-        padding: 0.25rem 0.75rem;
-        border-radius: 2rem;
-        border: 1px solid var(--border);
-      }
-      .tag-input {
-        background: transparent;
-        border: none;
-        color: var(--text-main);
-        font-family: var(--font);
-        font-size: 0.7rem;
-        outline: none;
-        width: 80px;
-      }
-      .modal-tags {
-        display: flex;
-        gap: 0.4rem;
-        flex-wrap: wrap;
-      }
-      .tag-remove {
-        cursor: pointer;
-        margin-left: 0.3rem;
-        opacity: 0.5;
-      }
-      .tag-remove:hover {
-        opacity: 1;
-        color: var(--accent);
-      }
-      .modal-header {
-        padding: 1.5rem;
-        border-bottom: 1px solid var(--border);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-      }
-      .modal-content {
-        padding: 0;
-        overflow: hidden;
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-      }
       .modal-tabs {
-        display: flex;
-        border-bottom: 1px solid var(--border);
-        padding: 0 1rem;
-        gap: 1rem;
-      }
-      .modal-tab {
-        padding: 0.75rem 1rem;
-        font-size: 0.7rem;
-        font-weight: 700;
-        cursor: pointer;
-        opacity: 0.5;
-        border-bottom: 2px solid transparent;
-      }
-      .modal-tab.active {
-        opacity: 1;
-        border-bottom-color: var(--accent);
+        padding: 0.75rem 1.5rem 0;
       }
       #modal-parse-error {
-        padding: 0.75rem 1.5rem;
-        font-size: 0.75rem;
-        background: rgba(239, 68, 68, 0.1);
-        color: #ef4444;
-        border-bottom: 1px solid var(--border);
+        margin: 0.75rem 1.5rem 0;
+      }
+      .modal-content {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        overflow: hidden;
       }
       .editor-area {
-        flex: 1;
         display: flex;
+        flex: 1;
         flex-direction: column;
-        padding: 1.5rem;
+        padding: 1rem 1.5rem;
         overflow-y: auto;
       }
       #markdown-editor {
         width: 100%;
         height: 100%;
         min-height: 300px;
-        background: transparent;
-        border: none;
-        color: var(--text-main);
-        font-family: var(--font);
-        font-size: 0.9rem;
-        outline: none;
-        resize: none;
+        padding: 0.75rem 1rem;
+        border-color: var(--ss-card);
         line-height: 1.6;
+        resize: none;
+      }
+      #markdown-editor:focus {
+        border-color: var(--ss-accent);
       }
       #modal-body {
         display: none;
-        padding: 1.5rem;
         flex: 1;
+        padding: 1rem 1.5rem;
         overflow-y: auto;
       }
       #modal-body.active {
         display: block;
       }
-      .prose h1 {
-        font-size: 1.5rem;
-        margin-bottom: 1rem;
-        border-bottom: 1px solid var(--border);
+      .tag-remove {
+        color: var(--ss-muted);
+        cursor: pointer;
       }
-      .prose code {
-        background: var(--border);
-        padding: 0.2rem 0.4rem;
-        border-radius: 4px;
+      .tag-remove:hover {
+        color: var(--ss-accent);
       }
-      .prose p {
-        margin-bottom: 1rem;
+      .tag-input {
+        width: 10rem;
       }
 
-      ::-webkit-scrollbar {
-        width: 6px;
-      }
-      ::-webkit-scrollbar-thumb {
-        background: var(--border);
-        border-radius: 10px;
+      @media (max-width: 40rem) {
+        .wordmark-full {
+          display: none;
+        }
       }
     </style>
   </head>
-  <body class="dark">
-    <header>
-      <div>
-        <div class="logo">
-          <div class="logo-dot"></div>
-          mk // kanban
+  <body>
+    <header class="ss-app ss-header">
+      <div class="ss-brand">
+        <svg
+          viewBox="0 0 32 32"
+          width="32"
+          height="32"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="16" r="9" />
+          <circle cx="20" cy="16" r="9" />
+          <g fill="currentColor" stroke="none">
+            <circle cx="16" cy="13.5" r="1.1" />
+            <circle cx="14.5" cy="18" r="1.1" />
+            <circle cx="17.5" cy="18" r="1.1" />
+          </g>
+        </svg>
+        <div>
+          <div class="ss-wordmark">MK<span class="wordmark-full"> // Markdown Kanban</span></div>
+          <div id="sync-status" class="ss-status" role="status" aria-live="polite">synced</div>
         </div>
-        <div id="sync-status" class="status">synced</div>
       </div>
-      <div style="display: flex; gap: 1rem">
-        <button class="btn" onclick="toggleView()">switch_view()</button>
-        <button class="btn" onclick="toggleTheme()">switch_theme()</button>
+      <div class="header-actions">
+        <div class="ss-segmented" role="group" aria-label="View">
+          <button type="button" id="view-kanban" aria-pressed="true" onclick="setView('kanban')">Board</button>
+          <button type="button" id="view-table" aria-pressed="false" onclick="setView('table')">Table</button>
+        </div>
+        <button type="button" id="theme" class="ss-icon-btn" aria-label="Toggle Theme" onclick="toggleTheme()">
+          <span class="ss-sun" aria-hidden="true">☀</span><span class="ss-moon" aria-hidden="true">☾</span>
+        </button>
       </div>
     </header>
 
-    <div id="filter-header-row">
-      <div id="filter-header" onclick="toggleFilters()">
+    <div id="filter-header-row" class="ss-app">
+      <div id="filter-header" class="ss-label" onclick="toggleFilters()">
         <span id="filter-chevron">▾</span>
         <span id="filter-summary">filters</span>
-        <span id="filter-clear" onclick="event.stopPropagation(); clearFilters()">×</span>
+        <span id="filter-clear" title="Clear filters" onclick="event.stopPropagation(); clearFilters()">×</span>
       </div>
     </div>
-    <div id="filter-region">
-      <div
-        id="project-filters"
-        class="filter-container"
-        style="margin-bottom: 0.5rem"
-      ></div>
-      <div
-        id="epic-filters"
-        class="filter-container"
-        style="margin-bottom: 0.5rem"
-      ></div>
+    <div id="filter-region" class="ss-app">
+      <div id="project-filters" class="filter-container"></div>
+      <div id="epic-filters" class="filter-container"></div>
       <div id="tag-filters" class="filter-container"></div>
     </div>
 
-    <main>
+    <main class="ss-app">
       <div id="kanban-view" class="board"></div>
 
-      <div id="table-view" class="hidden">
-        <table class="table-view">
+      <div id="table-view" class="hidden" style="overflow-x: auto">
+        <table class="table-view ss-table ss-table-hover">
           <thead id="table-head">
             <tr>
-              <th scope="col"><button type="button" class="th-sort" data-sort-key="file">File <span class="sort-ind" aria-hidden="true"></span></button></th>
-              <th scope="col"><button type="button" class="th-sort" data-sort-key="project">Project <span class="sort-ind" aria-hidden="true"></span></button></th>
-              <th scope="col"><button type="button" class="th-sort" data-sort-key="epic">Epic <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="th-sort ss-sort" data-sort-key="file">File <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="th-sort ss-sort" data-sort-key="project">Project <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="th-sort ss-sort" data-sort-key="epic">Epic <span class="sort-ind" aria-hidden="true"></span></button></th>
               <th scope="col" class="status-header">
-                <button type="button" class="th-sort" data-sort-key="status">Status <span class="sort-ind" aria-hidden="true"></span></button>
-                <button type="button" id="status-filter-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="status-filter-menu" aria-label="Filter by status">Filter ▾</button>
-                <div id="status-filter-menu" class="status-filter-menu" role="dialog" aria-label="Filter by status" hidden>
-                  <button type="button" id="status-filter-all">All</button>
+                <button type="button" class="th-sort ss-sort" data-sort-key="status">Status <span class="sort-ind" aria-hidden="true"></span></button>
+                <button type="button" id="status-filter-btn" class="ss-btn ss-btn-sm" aria-haspopup="dialog" aria-expanded="false" aria-controls="status-filter-menu" aria-label="Filter by status">Filter ▾</button>
+                <div id="status-filter-menu" class="status-filter-menu ss-menu" role="dialog" aria-label="Filter by status" hidden>
+                  <button type="button" id="status-filter-all" class="ss-link-btn">All</button>
                   <div id="status-filter-options"></div>
                 </div>
               </th>
-              <th scope="col"><button type="button" class="th-sort" data-sort-key="tags">Tags <span class="sort-ind" aria-hidden="true"></span></button></th>
-              <th scope="col"><button type="button" class="th-sort" data-sort-key="lastCommit">Latest commit <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="th-sort ss-sort" data-sort-key="tags">Tags <span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="th-sort ss-sort" data-sort-key="lastCommit">Latest commit <span class="sort-ind" aria-hidden="true"></span></button></th>
             </tr>
           </thead>
           <tbody id="table-body"></tbody>
@@ -581,58 +344,49 @@
     </main>
 
     <div id="modal-container" class="hidden">
-      <div class="modal-overlay" onclick="closeModal()">
-        <div class="modal" onclick="event.stopPropagation()">
-          <div class="modal-header">
-            <div id="modal-project" class="card-project" style="margin: 0"></div>
-            <div id="modal-epic" class="card-epic" style="margin: 0"></div>
-            <div style="display: flex; gap: 0.5rem; align-items: center">
-              <span
-                id="save-indicator"
-                class="status"
-                style="margin-right: 1rem"
-              ></span>
-              <button id="copy-path-btn" class="btn" onclick="copyFilePath()">
-                copy path to file
-              </button>
-              <button id="discard-draft" class="btn hidden" onclick="hideModal()">discard draft</button>
-              <button class="btn" onclick="closeModal()">close()</button>
+      <div class="ss-overlay" onclick="closeModal()">
+        <div class="modal ss-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-epic" onclick="event.stopPropagation()">
+          <div class="ss-dialog-header">
+            <div class="modal-heading">
+              <div id="modal-project" class="card-project"></div>
+              <div id="modal-epic" class="card-epic"></div>
+            </div>
+            <div class="modal-actions">
+              <span id="save-indicator" class="ss-status" role="status" aria-live="polite"></span>
+              <button type="button" id="copy-path-btn" class="ss-btn" onclick="copyFilePath()">Copy path</button>
+              <button type="button" id="discard-draft" class="ss-btn ss-btn-danger hidden" onclick="hideModal()">Discard draft</button>
+              <button type="button" id="close-btn" class="ss-btn" onclick="closeModal()">Close</button>
             </div>
           </div>
           <div class="modal-tabs">
-            <div class="modal-tab" id="tab-edit" onclick="switchTab('edit')">
-              EDIT
-            </div>
-            <div
-              class="modal-tab active"
-              id="tab-preview"
-              onclick="switchTab('preview')"
-            >
-              PREVIEW
+            <div class="ss-segmented" role="group" aria-label="Card view">
+              <button type="button" class="modal-tab active" id="tab-preview" aria-pressed="true" onclick="switchTab('preview')">Preview</button>
+              <button type="button" class="modal-tab" id="tab-edit" aria-pressed="false" onclick="switchTab('edit')">Edit</button>
             </div>
           </div>
-          <div id="modal-parse-error" class="hidden"></div>
+          <div id="modal-parse-error" class="ss-alert hidden" role="alert"></div>
           <div class="modal-content">
             <div id="editor-pane" class="editor-area">
               <textarea
                 id="markdown-editor"
+                class="ss-input ss-input-mono"
                 spellcheck="false"
+                aria-label="Task Markdown"
                 oninput="handleEdit()"
               ></textarea>
             </div>
-            <div id="modal-body" class="prose"></div>
+            <div id="modal-body" class="ss-prose"></div>
           </div>
-          <div class="modal-footer">
+          <div class="ss-dialog-footer">
             <div id="modal-tags-list" class="modal-tags"></div>
-            <div class="tag-input-container">
-              <input
-                type="text"
-                id="tag-add-input"
-                class="tag-input"
-                placeholder="add_tag..."
-                onkeydown="if (event.key === 'Enter') addTag(this.value);"
-              />
-            </div>
+            <input
+              type="text"
+              id="tag-add-input"
+              class="tag-input ss-input ss-input-sm ss-input-mono"
+              placeholder="add tag…"
+              aria-label="Add tag"
+              onkeydown="if (event.key === 'Enter') addTag(this.value);"
+            />
           </div>
         </div>
       </div>

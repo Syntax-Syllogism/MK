@@ -16,6 +16,8 @@ const render = () => {
   renderFilters();
   const kanbanView = document.getElementById("kanban-view");
   const tableView = document.getElementById("table-view");
+  document.getElementById("view-kanban").setAttribute("aria-pressed", String(state.view === "kanban"));
+  document.getElementById("view-table").setAttribute("aria-pressed", String(state.view === "table"));
 
   if (state.view === "kanban") {
     kanbanView.classList.remove("hidden");
@@ -43,24 +45,24 @@ const renderCard = (t) => {
     .map((slug) => {
       const status = t.dependencies?.[slug];
       const title = status === "missing" ? "unknown card" : status === "archived" ? "archived card" : `open ${slug}`;
-      const classes = status === "missing" ? "dep dep-missing" : "dep";
+      const classes = status === "missing" ? "dep dep-missing ss-tag-solid ss-warn" : "dep ss-tag-solid";
       const label = status === "archived" ? `${slug} (archived)` : slug;
       return `<button type="button" class="${classes}" data-dep="${escapeHtml(slug)}" title="${escapeHtml(title)}" ${status !== "active" ? "disabled" : ""}>${escapeHtml(label)}</button>`;
     })
     .join("");
   const dependencySection = dependencies.length || hasCycle
-    ? `<div class="card-deps">${dependencyBadges}${hasCycle ? '<span class="dep-cycle" title="dependency cycle detected">cycle</span>' : ""}</div>`
+    ? `<div class="card-deps">${dependencyBadges}${hasCycle ? '<span class="dep-cycle ss-tag-solid ss-warn" title="dependency cycle detected">cycle</span>' : ""}</div>`
     : "";
 
   return `
-  <div class="card ${t.status === "CONFLICT" ? "conflict" : ""}"
+  <div class="card ss-card ss-interactive${t.status === "CONFLICT" ? " conflict" : ""}"
        data-file="${escapeHtml(t.file)}"
        draggable="${t.status !== "CONFLICT"}">
       ${t.project ? `<div class="card-project">${escapeHtml(t.project)}</div>` : ""}
       <div class="card-epic">${t.status === "CONFLICT" ? "!!! GIT CONFLICT" : t.parseError ? "!!! PARSE ERROR" : t.epic ? escapeHtml(t.epic) : "NO EPIC"}</div>
       <div class="card-title">${escapeHtml(t.title)}</div>
       <div class="card-tags">
-          ${(t.tags || []).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join("")}
+          ${(t.tags || []).map((tag) => `<span class="ss-tag">${escapeHtml(tag)}</span>`).join("")}
       </div>
       ${dependencySection}
   </div>
@@ -70,7 +72,7 @@ const renderCard = (t) => {
 const renderColumn = (section) => {
   return `
     <div class="column" data-status="${escapeHtml(section.name)}">
-      <div class="column-header">${escapeHtml(section.name)}</div>
+      <div class="column-header ss-label">${escapeHtml(section.name)}</div>
       <div class="card-list" data-droppable="${section.droppable}">
         ${section.tasks.map(renderCard).join("")}
       </div>
@@ -341,7 +343,7 @@ const renderModalTags = () => {
   list.innerHTML = tags
     .map(
       (tag) => `
-          <span class="tag">
+          <span class="ss-tag">
               ${escapeHtml(tag)}
               ${readOnlyTask(task) ? "" : `<span class="tag-remove" data-tag="${escapeHtml(tag)}">×</span>`}
           </span>
@@ -380,6 +382,8 @@ const switchTab = (tab) => {
   const editorPane = document.getElementById("editor-pane");
   const previewPane = document.getElementById("modal-body");
 
+  editTab.setAttribute("aria-pressed", String(tab === "edit"));
+  previewTab.setAttribute("aria-pressed", String(tab !== "edit"));
   if (tab === "edit") {
     editTab.classList.add("active");
     previewTab.classList.remove("active");
@@ -628,7 +632,7 @@ const renderStatusFilter = () => {
 
   const button = document.getElementById("status-filter-btn");
   const selected = state.activeStatuses.size;
-  button.classList.toggle("active", selected > 0);
+  button.classList.toggle("ss-btn-primary", selected > 0);
   button.textContent = selected ? `Filter ▾ (${selected})` : "Filter ▾";
   button.setAttribute("aria-label", selected ? `Filter by status (${selected} selected)` : "Filter by status");
 
@@ -674,7 +678,7 @@ const renderTable = () => {
   body.innerHTML = tasks
     .map(
       ([t]) => `
-          <tr data-file="${escapeHtml(t.file)}" style="cursor:pointer">
+          <tr data-file="${escapeHtml(t.file)}">
               <td>${escapeHtml(t.file)}</td>
               <td>${t.project ? escapeHtml(t.project) : "-"}</td>
               <td>${t.epic ? escapeHtml(t.epic) : "-"}</td>
@@ -720,7 +724,7 @@ const renderFilterGroup = (container, label, values, active) => {
   container.innerHTML = values.size
     ? `<span class="filter-label">${label}:</span>` +
       [...values].sort().map((value) =>
-        `<div class="filter-chip ${active.has(value) ? "active" : ""}" data-value="${escapeHtml(value)}">${escapeHtml(value)}</div>`
+        `<button type="button" class="filter-chip ss-chip" aria-pressed="${active.has(value)}" data-value="${escapeHtml(value)}">${escapeHtml(value)}</button>`
       ).join("")
     : "";
   container.querySelectorAll(".filter-chip").forEach((chip) => {
@@ -808,14 +812,21 @@ document.addEventListener("click", (event) => {
   if (event.target !== statusButton && !statusMenu.contains(event.target)) setStatusMenuOpen(false);
 });
 
-const toggleView = () => {
+const setView = (view) => {
+  if (view === state.view) return;
   if (state.view === "table") setStatusMenuOpen(false);
-  state.view = state.view === "kanban" ? "table" : "kanban";
+  state.view = view;
   render();
 };
 
+const toggleView = () => setView(state.view === "kanban" ? "table" : "kanban");
+
+// Same storage key as syntax-syllogism.com; the head script applies it on load.
 const toggleTheme = () => {
-  document.body.classList.toggle("dark");
+  const dark = document.documentElement.classList.toggle("dark");
+  try {
+    localStorage.setItem("theme", dark ? "dark" : "light");
+  } catch {}
 };
 
 let boardRequest = 0;
@@ -856,17 +867,17 @@ const refreshActiveCard = () => {
 
 const showStatus = (msg) => {
   const status = document.getElementById("sync-status");
-  status.classList.remove("syncing", "error");
+  status.classList.remove("ss-busy", "ss-error");
 
   if (msg === "error") {
     status.innerText = "SERVER DISCONNECTED";
-    status.classList.add("error");
+    status.classList.add("ss-error");
   } else if (msg.startsWith("error:")) {
     status.innerText = msg.slice("error:".length).trim();
-    status.classList.add("error");
+    status.classList.add("ss-error");
   } else {
     status.innerText = msg;
-    if (msg === "syncing") status.classList.add("syncing");
+    if (msg === "syncing") status.classList.add("ss-busy");
   }
 };
 

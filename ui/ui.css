@@ -1,0 +1,626 @@
+/*
+ * Syntax & Syllogism app UI.
+ *
+ * Framework-free tokens and components for product web UIs (local servers,
+ * dashboards, tools). Spec: "App UI" in the website's DESIGN.md.
+ *
+ * Use:
+ *   <link rel="stylesheet" href=".../ui-fonts.css">   (optional, local fonts)
+ *   <link rel="stylesheet" href=".../ui.css">
+ *   <html class="dark" data-ss-accent="blue">          (accent defaults to pink)
+ *
+ * Every class is prefixed `ss-`. Element rules are wrapped in :where() so they
+ * carry no specificity and any product rule overrides them.
+ */
+
+/* ---------------------------------------------------------------- tokens */
+
+:root {
+  --ss-bg: #fcfaf2;
+  --ss-card: #f4f0e1;
+  --ss-text: #272822;
+  --ss-muted: #706e5f;
+  --ss-pink: #d0205a;
+  --ss-green: #5b751a;
+  --ss-blue: #0f7698;
+  --ss-orange: #a85600;
+
+  /* The product accent, as a light/dark pair. Pink unless overridden. */
+  --ss-accent-light: #d0205a;
+  --ss-accent-dark: #fa4989;
+
+  --ss-accent: var(--ss-accent-light);
+  --ss-on-accent: #fff;
+  /* Solid fills (product tags, badges) use the dark pair in both themes. */
+  --ss-fill: var(--ss-accent-dark);
+  --ss-on-fill: #1e1e24;
+
+  --ss-sans: 'Plus Jakarta Sans', sans-serif;
+  --ss-mono: 'JetBrains Mono', monospace;
+
+  color-scheme: light;
+}
+
+:root.dark {
+  --ss-bg: #1e1e24;
+  --ss-card: #272822;
+  --ss-text: #f8f8f2;
+  --ss-muted: #938e78;
+  --ss-pink: #fa4989;
+  --ss-green: #a6e22e;
+  --ss-blue: #66d9ef;
+  --ss-orange: #fd971f;
+  --ss-accent: var(--ss-accent-dark);
+  --ss-on-accent: #1e1e24;
+  color-scheme: dark;
+}
+
+:root[data-ss-accent='green'] {
+  --ss-accent-light: #5b751a;
+  --ss-accent-dark: #a6e22e;
+}
+:root[data-ss-accent='blue'] {
+  --ss-accent-light: #0f7698;
+  --ss-accent-dark: #66d9ef;
+}
+:root[data-ss-accent='orange'] {
+  --ss-accent-light: #a85600;
+  --ss-accent-dark: #fd971f;
+}
+
+/* ------------------------------------------------------------------ base */
+
+:where(html) {
+  background: var(--ss-bg);
+  transition: background-color 0.3s ease;
+}
+
+:where(body) {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--ss-text);
+  font: 300 1rem/1.6 var(--ss-sans);
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease;
+}
+
+::selection {
+  background: var(--ss-accent);
+  color: var(--ss-on-accent);
+}
+
+:where(a) {
+  color: var(--ss-accent);
+}
+
+:where(a, button, summary, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--ss-accent);
+  outline-offset: 2px;
+}
+
+:where(button) {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+:where(input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--ss-accent);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--ss-card);
+}
+
+/* ---------------------------------------------------------------- layout */
+
+/* Apps are wider than the site's reading column, with the same gutters. */
+.ss-app {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100rem;
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+}
+
+.ss-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 1.5rem;
+  padding-bottom: 2rem;
+}
+
+.ss-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+.ss-brand svg {
+  flex: none;
+  color: var(--ss-accent);
+}
+
+.ss-wordmark {
+  font: 500 0.875rem var(--ss-mono);
+  letter-spacing: -0.025em;
+}
+
+/* Muted mono uppercase label: section headings, column headers. */
+.ss-label {
+  color: var(--ss-muted);
+  font: 500 0.75rem var(--ss-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* Surface card; the border shows only on hover. */
+.ss-card {
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--ss-card);
+  border-radius: 0.75rem;
+  background: var(--ss-card);
+  transition: border-color 0.3s;
+}
+.ss-card:is(a, button, [role='button'], [tabindex]):hover,
+.ss-card.ss-interactive:hover {
+  border-color: var(--ss-accent);
+}
+
+/* --------------------------------------------------------------- buttons */
+
+/* Secondary: accent outline. The default button. */
+.ss-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--ss-accent) 60%, transparent);
+  border-radius: 0.375rem;
+  background: none;
+  color: var(--ss-accent);
+  font: 500 0.6875rem/1rem var(--ss-mono);
+  letter-spacing: 0.1em;
+  text-decoration: none;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+.ss-btn:hover {
+  background: var(--ss-card);
+}
+
+/* Primary: solid accent fill. One per view. */
+.ss-btn-primary {
+  border-color: var(--ss-accent);
+  background: var(--ss-accent);
+  color: var(--ss-on-accent);
+}
+.ss-btn-primary:hover {
+  background: color-mix(in srgb, var(--ss-accent) 85%, var(--ss-bg));
+}
+
+/* Danger: orange outline (the palette has no red). */
+.ss-btn-danger {
+  border-color: color-mix(in srgb, var(--ss-orange) 60%, transparent);
+  color: var(--ss-orange);
+}
+.ss-btn-danger:hover {
+  border-color: var(--ss-orange);
+}
+
+.ss-btn-sm {
+  padding: 0.0625rem 0.375rem;
+  font-size: 0.625rem;
+}
+
+.ss-btn:disabled,
+.ss-btn[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+}
+.ss-btn:disabled:hover {
+  background: none;
+}
+.ss-btn-primary:disabled:hover {
+  background: var(--ss-accent);
+}
+
+/* Borderless icon button (theme toggle). */
+.ss-icon-btn {
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Theme toggle content: sun (orange) in dark, moon (accent) in light. */
+.ss-sun {
+  display: none;
+  color: var(--ss-orange);
+}
+.ss-moon {
+  color: var(--ss-accent);
+}
+.dark .ss-sun {
+  display: inline;
+}
+.dark .ss-moon {
+  display: none;
+}
+
+/* Plain text button: links that act ("All", "Clear"). */
+.ss-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ss-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+/* Segmented control: view switches and tabs. Mark the current one with
+   aria-pressed="true" (or aria-selected="true" inside role="tablist"). */
+.ss-segmented {
+  display: inline-flex;
+  padding: 0.25rem;
+  border-radius: 0.5rem;
+  background: var(--ss-card);
+}
+.ss-segmented button {
+  padding: 0.25rem 0.75rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: none;
+  color: var(--ss-muted);
+  font: 400 0.75rem/1rem var(--ss-mono);
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    background-color 0.15s;
+}
+.ss-segmented button:hover {
+  color: var(--ss-accent);
+}
+.ss-segmented button:is([aria-pressed='true'], [aria-selected='true']) {
+  background: var(--ss-accent);
+  color: var(--ss-on-accent);
+}
+
+/* ------------------------------------------------------------ tags/chips */
+
+/* Outlined tag: bg chip, accent border and text (category tags). */
+.ss-tag,
+.ss-tag-solid,
+.ss-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--ss-accent) 40%, transparent);
+  border-radius: 0.25rem;
+  background: var(--ss-bg);
+  color: var(--ss-accent);
+  font: 600 0.6875rem/1.4 var(--ss-mono);
+}
+
+/* Solid tag: dark accent fill with bg text, in both themes (product tags). */
+.ss-tag-solid {
+  border-color: var(--ss-fill);
+  background: var(--ss-fill);
+  color: var(--ss-on-fill);
+}
+
+/* Status variants for tags. */
+.ss-tag.ss-ok {
+  border-color: color-mix(in srgb, var(--ss-green) 40%, transparent);
+  color: var(--ss-green);
+}
+.ss-tag.ss-quiet,
+.ss-tag-solid:disabled {
+  border-color: var(--ss-muted);
+  background: var(--ss-bg);
+  color: var(--ss-muted);
+}
+button.ss-tag-solid:disabled {
+  cursor: default;
+}
+/* After the disabled rule: a disabled warning badge stays orange. */
+.ss-tag.ss-warn,
+.ss-tag-solid.ss-warn {
+  border-color: var(--ss-orange);
+  background: var(--ss-bg);
+  color: var(--ss-orange);
+}
+
+/* Toggle chip (filters): quiet until hovered, filled when on. */
+.ss-chip {
+  border-color: var(--ss-card);
+  color: var(--ss-muted);
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background-color 0.15s;
+}
+.ss-chip:hover {
+  border-color: var(--ss-accent);
+  color: var(--ss-accent);
+}
+.ss-chip[aria-pressed='true'] {
+  border-color: var(--ss-accent);
+  background: var(--ss-accent);
+  color: var(--ss-on-accent);
+}
+
+/* ----------------------------------------------------------------- table */
+
+.ss-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.ss-table th,
+.ss-table td {
+  padding: 0.75rem;
+  text-align: left;
+  vertical-align: middle;
+}
+.ss-table th {
+  color: var(--ss-muted);
+  font: 700 0.75rem/1rem var(--ss-mono);
+  white-space: nowrap;
+}
+.ss-table tbody tr {
+  border-top: 1px solid var(--ss-card);
+  transition: background-color 0.15s;
+}
+.ss-table tbody tr:is(:hover, :focus-within).ss-row-link,
+.ss-table.ss-table-hover tbody tr:hover {
+  background: var(--ss-card);
+}
+.ss-table .ss-cell-meta {
+  color: var(--ss-muted);
+  font: 400 0.75rem/1rem var(--ss-mono);
+}
+
+/* Sortable header: a button inside th; put aria-sort on the th. */
+.ss-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ss-sort:hover,
+th[aria-sort] .ss-sort {
+  color: var(--ss-accent);
+}
+
+/* ------------------------------------------------------------- overlays */
+
+/* Popover menu (filter menus, dropdowns). */
+.ss-menu {
+  min-width: max-content;
+  padding: 0.5rem;
+  border: 1px solid var(--ss-accent);
+  border-radius: 0.5rem;
+  background: var(--ss-bg);
+  font-weight: 400;
+}
+.ss-menu label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.375rem;
+  cursor: pointer;
+}
+
+/* Dialog: an overlay holding a framed panel. Works for <dialog> too. */
+.ss-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 60%);
+}
+.ss-dialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--ss-accent);
+  border-radius: 0.75rem;
+  background: var(--ss-bg);
+  color: var(--ss-text);
+}
+/* A closed <dialog> stays hidden; the flex rule above would show it. */
+dialog.ss-dialog:not([open]) {
+  display: none;
+}
+dialog.ss-dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+.ss-dialog-header,
+.ss-dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.5rem;
+}
+.ss-dialog-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--ss-card);
+}
+.ss-dialog-body {
+  flex: 1;
+  padding: 1rem 1.5rem;
+  overflow-y: auto;
+}
+.ss-dialog-footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--ss-card);
+}
+
+/* ----------------------------------------------------------------- forms */
+
+.ss-input {
+  box-sizing: border-box;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--ss-muted);
+  border-radius: 0.375rem;
+  background: var(--ss-card);
+  color: var(--ss-text);
+  font: 400 0.875rem/1.4 var(--ss-sans);
+}
+.ss-input::placeholder {
+  color: var(--ss-muted);
+}
+.ss-input:focus {
+  border-color: var(--ss-accent);
+  outline: none;
+}
+.ss-input:focus-visible {
+  outline: none;
+}
+.ss-input-mono {
+  font-family: var(--ss-mono);
+}
+.ss-input-sm {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+}
+
+/* ---------------------------------------------------------------- status */
+
+/* Inline status text: muted; accent while working, green when done,
+   orange on error. */
+.ss-status {
+  color: var(--ss-muted);
+  font: 400 0.75rem var(--ss-mono);
+}
+.ss-status.ss-busy {
+  color: var(--ss-accent);
+}
+.ss-status.ss-ok {
+  color: var(--ss-green);
+}
+.ss-status.ss-error {
+  color: var(--ss-orange);
+  font-weight: 700;
+}
+
+/* Block notice for errors and warnings. */
+.ss-alert {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--ss-orange);
+  border-radius: 0.375rem;
+  color: var(--ss-orange);
+  font: 400 0.75rem var(--ss-mono);
+}
+
+/* ----------------------------------------------------------------- prose */
+
+/* Rendered Markdown. */
+.ss-prose {
+  max-width: 48rem;
+  line-height: 1.625;
+}
+.ss-prose > * {
+  margin-block: 0;
+}
+.ss-prose > * + * {
+  margin-top: 1rem;
+}
+.ss-prose :is(h1, h2, h3) {
+  line-height: 1.3;
+}
+.ss-prose h1 {
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--ss-card);
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.ss-prose h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.ss-prose h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.ss-prose :is(ul, ol) {
+  padding-left: 1.5rem;
+}
+.ss-prose li + li {
+  margin-top: 0.25rem;
+}
+.ss-prose a {
+  text-underline-offset: 0.2em;
+}
+.ss-prose code {
+  padding: 0.1em 0.35em;
+  border-radius: 0.375rem;
+  background: var(--ss-card);
+  font: 0.85em var(--ss-mono);
+}
+.ss-prose pre {
+  padding: 1rem;
+  overflow-x: auto;
+  border-radius: 0.75rem;
+  background: var(--ss-card);
+}
+.ss-prose pre code {
+  padding: 0;
+  background: none;
+}
+.ss-prose table {
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.ss-prose :is(th, td) {
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--ss-card);
+  text-align: left;
+}
+.ss-prose th {
+  border-top: 0;
+  color: var(--ss-muted);
+  font: 700 0.75rem var(--ss-mono);
+}
+
+/* --------------------------------------------------------------- utility */
+
+.ss-hidden {
+  display: none !important;
+}

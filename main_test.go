@@ -637,3 +637,52 @@ func TestWebDropOrdersUnorderedTailAndReportsArchivedDependencies(t *testing.T) 
 		t.Fatalf("dependencies = %v", deps)
 	}
 }
+
+func TestWebServesSharedUI(t *testing.T) {
+	handler := (&server{}).handler("127.0.0.1", 8080)
+	for _, tc := range []struct {
+		path, contentType string
+		code              int
+	}{
+		{"/ui/ui.css", "text/css; charset=utf-8", 200},
+		{"/ui/fonts.css", "text/css; charset=utf-8", 200},
+		{"/ui/fonts/jetbrains-mono-latin-wght-normal.woff2", "font/woff2", 200},
+		{"/ui/fonts/OFL-jetbrains-mono.txt", "text/plain; charset=utf-8", 200},
+		{"/ui/missing.css", "", 404},
+		{"/ui/", "", 404},
+		// ServeMux redirects dot segments to the clean path before serveUI runs.
+		{"/ui/../board.js", "", 307},
+		{"/ui/fonts/../ui.css", "", 307},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080"+tc.path, nil)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.code {
+				t.Fatalf("got %d, want %d", rec.Code, tc.code)
+			}
+			if tc.code != http.StatusOK {
+				return
+			}
+			if got := rec.Header().Get("Content-Type"); got != tc.contentType {
+				t.Fatalf("Content-Type %q, want %q", got, tc.contentType)
+			}
+			if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatal("missing nosniff")
+			}
+			if rec.Body.Len() == 0 {
+				t.Fatal("empty body")
+			}
+		})
+	}
+}
+
+func TestIndexLoadsNoRemoteAssets(t *testing.T) {
+	data, err := indexHTML.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "fonts.googleapis.com") || strings.Contains(string(data), "https://fonts.") {
+		t.Fatal("index.html loads remote fonts")
+	}
+}

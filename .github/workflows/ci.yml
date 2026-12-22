@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   choose-runner:
-    uses: Syntax-Syllogism/workflows/.github/workflows/choose-runner.yml@3c1bca650526784ca0c938acd132c75cc89bdeb5 # workflows/v2
+    uses: Syntax-Syllogism/workflows/.github/workflows/choose-runner.yml@95fcb341ef9abe06575cdb3f7c5838c1ca912bbb # workflows/v4
     secrets:
       RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
 
@@ -25,10 +25,24 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     needs: choose-runner
-    # Linux leg: shared choose-runner picks self-hosted or ubuntu-latest. A non-empty JSON array is truthy, so other OS legs fall through to matrix.os.
-    runs-on: ${{ (matrix.os == 'ubuntu-latest' && fromJSON(needs.choose-runner.outputs.runs-on)) || matrix.os }}
+    # Route Linux and Windows legs to local runners when idle; fall back to hosted otherwise.
+    runs-on: ${{ (matrix.os == 'ubuntu-latest' && fromJSON(needs.choose-runner.outputs.runs-on)) || (matrix.os == 'windows-latest' && fromJSON(needs.choose-runner.outputs.windows-runs-on)) || matrix.os }}
     steps:
       - uses: actions/checkout@v7
+
+      # The self-hosted ss-win VM has only Git's cmd dir (git.exe) on PATH; add
+      # Git\bin so the `shell: bash` steps below resolve Git Bash, as they do on
+      # hosted windows-latest.
+      - name: Put Git Bash on PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $gitBin = Join-Path $env:ProgramFiles 'Git\bin'
+          if (-not (Test-Path (Join-Path $gitBin 'bash.exe'))) {
+            Write-Error "Git Bash not found at $gitBin"
+            exit 1
+          }
+          $gitBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -82,3 +96,5 @@ jobs:
         with:
           node-version: '22'
       - run: node --test board.test.cjs
+      - name: Shared UI matches docs-theme
+        run: scripts/sync-ui.sh --npm --check

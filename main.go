@@ -6,7 +6,7 @@ import (
 	"os"
 )
 
-//go:embed index.html board.js
+//go:embed index.html board.js ui
 var indexHTML embed.FS
 
 // Set via -ldflags at build time (see .goreleaser.yaml).
