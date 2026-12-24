@@ -28,7 +28,7 @@ jobs:
     # Route Linux and Windows legs to local runners when idle; fall back to hosted otherwise.
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && fromJSON(needs.choose-runner.outputs.runs-on)) || (matrix.os == 'windows-latest' && fromJSON(needs.choose-runner.outputs.windows-runs-on)) || matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The self-hosted ss-win VM has only Git's cmd dir (git.exe) on PATH; add
       # Git\bin so the `shell: bash` steps below resolve Git Bash, as they do on
@@ -45,13 +45,19 @@ jobs:
           $gitBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Verify modules
         run: go mod verify
+
+      - name: Verify go.mod is tidy
+        shell: bash
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
 
       - name: Vet
         run: go vet ./...
@@ -91,10 +97,14 @@ jobs:
     needs: choose-runner
     runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on) }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - name: Install web test dependencies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: npm ci --no-audit --no-fund
       - run: node --test board.test.cjs
       - name: Shared UI matches docs-theme
         run: scripts/sync-ui.sh --npm --check

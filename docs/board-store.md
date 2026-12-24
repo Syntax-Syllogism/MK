@@ -127,7 +127,9 @@ runtime watcher errors are logged.
 ## View helpers
 
 These helpers operate on snapshots and tasks. Both frontends use the Go
-ordering and dependency analysis. The browser applies its own filters.
+ordering and dependency analysis. The browser applies its own filters, but it
+doesn't decide which column a task is in: `/api/board` supplies each task's
+`section` from `board.Section`.
 
 - `ByOrder` sorts ascending with nil order last, then compares filenames by
   byte order. `ComputeOrder`
@@ -149,8 +151,9 @@ ordering and dependency analysis. The browser applies its own filters.
   and AND across groups. False map values are unselected. `Active` counts
   selected chips plus one for a nonblank query; `Visible` tests a task.
   `Query` ANDs whitespace-separated terms using fuzzy `Title` or `Heading`
-  matches, or substrings in metadata/body; the web leaves it empty. `Score` sums
-  each term's best `Title` or `Heading` match, and `MatchesQuery` accepts a
+  matches, or substrings in metadata/body; the web leaves it empty and runs its
+  own copy of these rules, `matchesText` in `board.js`, so change both together.
+  `Score` sums each term's best `Title` or `Heading` match, and `MatchesQuery` accepts a
   cached lowercase body for the terminal consumer. `NoEpic` (`NO EPIC`) matches
   empty epic. `Facets` returns sorted unique values, omitting empty projects.
 - `AnalyzeDeps(tasks, archived...)` returns filename-keyed `Known`, `Cycles`, and
@@ -187,12 +190,23 @@ part of `board.Store`, so the store and the TUI never run Git.
 - `LastCommits(ctx, dir)` runs one `git log` for the task folder
   (`--name-only -z --relative --no-renames`). It keeps the first, newest
   committer date it sees for each file name. Paths that contain `/` are dropped.
-- `Cache` (created by `NewCache` in `serve.go`) reuses the map while
-  `git rev-parse HEAD` returns the same commit. Each `/api/board` request checks
-  `HEAD`, so a new commit takes effect on the next fetch.
-- Failures never fail the request. A repository without commits, or a Git exit
-  status of 1, counts as no history. Git missing, a 5-second timeout, or any
-  other Git error returns no dates, and the first such error is logged once. In
-  each case the affected tasks omit `lastCommit`.
+- `Cache` (created by `NewCache` in `serve.go`) holds the last map read.
+  `Cache.Get` returns it at once and never waits for Git. It also starts a
+  background refresh, unless one is already running.
+- A refresh runs `git rev-parse HEAD` and reads the history again only when
+  `HEAD` has changed. It has a 5-second timeout. A new commit therefore shows up
+  on a fetch made after the refresh that found it.
+- `serve.go` calls `Get` once at startup so the first page load usually has
+  dates. Until a read succeeds, tasks omit `lastCommit`.
+- Failures never fail the request. The dates are cleared only when the folder is
+  confirmed to be outside a repository (Git finds none, and neither the folder
+  nor a parent has a `.git` entry) or the branch has no commits. When Git is
+  missing, times out, or fails another way, as with a damaged or unreadable
+  repository, the last good dates are kept.
+- A history read that fails or times out is not repeated while `HEAD` stays the
+  same. It is tried again if `HEAD` moves away and back. A failed
+  `git rev-parse HEAD` is tried again on a later fetch, still in the
+  background.
+- The first error is logged, except for a Git exit status of 1.
 - The fsnotify watcher covers only the task folder, not `.git`, so a commit alone
   sends no SSE `update`. The browser sees the new date after its next fetch.

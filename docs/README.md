@@ -18,7 +18,7 @@ MK has two front ends that read the same files and can run at the same time:
 
 ## Guides
 
-- [Web board](web-ui.md): columns, moving and editing cards, filters, the table view, and special cards.
+- [Web board](web-ui.md): columns and paging, moving and editing cards, search and filters, the table view, and special cards.
 - [Terminal board](terminal-ui.md): keys, card actions, search, previews, undo, and preferences.
 - [Columns](columns.md): configure board columns in `.kanban.yml`, and rename or migrate statuses.
 - [Dependencies](dependencies.md): link tasks with `depends_on`, and read missing-target and cycle warnings.
@@ -26,7 +26,7 @@ MK has two front ends that read the same files and can run at the same time:
 
 ## Reference
 
-- [Command line](cli.md): flags, subcommands, ports, and the cache location.
+- [Command line](cli.md): flags, subcommands, ports, network access, and the files MK writes.
 - [Task files](task-files.md): frontmatter fields, filename rules, and rules for people and agents who write tasks.
 - [HTTP API](http-api.md): the endpoints behind the web board, with request and response shapes.
 

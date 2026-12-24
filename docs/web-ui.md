@@ -1,6 +1,6 @@
 ---
 title: Web board
-description: Use the browser board to move and reorder cards, edit tasks, filter, sort the table view, and read special cards.
+description: Use the browser board to move and reorder cards, edit tasks, search and filter, sort the table view, and read special cards.
 ---
 
 # Web board
@@ -23,8 +23,17 @@ Two more sections can appear:
 - **OTHER** appears last, when a task has a `status` that matches no column, has
   no `status`, or has frontmatter MK cannot parse.
 
-Your configured columns are always visible, even when empty. Filters hide cards,
-not columns.
+Your configured columns are always visible, even when empty. Search and filters
+hide cards, not columns.
+
+Each column, including CONFLICT and OTHER, shows its first 20 matching cards.
+Below them, **Show 20 more** reveals the next batch and says how many are still
+hidden, **all** shows the rest, and **Show first 20** folds the column back. A
+column header shows its number of cards, or `matching / total` while you search
+or filter. A column that has cards but none that match says `no matches`.
+
+A column stays expanded when the board refreshes. Changing the search text or
+the selected filters returns every column to 20.
 
 ## Move and reorder cards
 
@@ -66,23 +75,78 @@ prompts you to copy it before discarding it and reopening the card. The
 Cards with `depends_on` show a badge for each dependency. Select a badge to open
 its target. For the rules, see [Dependencies](dependencies.md).
 
-## Filters
+## Search and filters
 
-The filter bar above the board lists projects, epics, and tags. It starts
-expanded. Click the `filters` header to collapse or expand it. MK remembers the
-choice in your browser.
+The search bar stays above the board and filters the Board and Table views as you
+type. Press `/` to jump to it. A tally shows how many tasks match. Archived tasks
+are not searched.
 
-When a filter is active, the header shows a count such as `filters (2)`. Click
-its `×` to clear the project, epic, and tag filters at once. It does not clear
-the table's [status filter](#table-view).
+### What text matches
 
-Filters combine as follows: selections within one group match any of them, and
-selections across groups must all match.
+Search text follows the same rules as [terminal board search](terminal-ui.md#search).
+Spaces separate terms, and a task must match every term. A term matches a task
+through any one of these, ignoring case:
+
+- A fuzzy match on the filename or the first `#` heading: the letters of the term
+  appear in order, not necessarily next to each other.
+- The exact characters of the term anywhere in the body, project, epic, a tag, or
+  a dependency.
+
+Matched characters are underlined in card titles.
+
+### Filter chips and pills
+
+The filter panel below the search bar lists projects, epics, and tags as chips.
+Click `filters` to collapse or expand the panel; MK remembers the choice in your
+browser. Select a chip to filter by it. You can also click the project, epic, or
+a tag on a card.
+
+Each selected filter appears as a pill in the search bar. Remove one with its `×`
+or by selecting its chip again. **clear** removes all pills and the search text;
+it does not clear the table's [status filter](#table-view). Pills and search text
+are not kept when you reload the page.
+
+Selections within one group match any of them. Selections across groups, and the
+search text, must all match.
+
+The number on a chip counts the tasks that match the search text and the
+selections in the other groups. A chip with no such tasks is dimmed. Each row
+shows its eight highest-ranked chips, plus any that are selected or that match
+what you are typing. When only one chip would be hidden, the row shows all of
+them instead of **+1 more**. **+N more** shows the rest of that row, and
+**show less** folds it again.
+
+### Add a filter by typing
+
+Type two or more letters of a value to have MK suggest it, or start with
+`project:`, `epic:`, or `tag:` to search one group. Matching chips get a dashed
+outline and one gets a solid ring: press Enter or Tab to add that one, or Up and
+Down to move the ring. To keep the word as a text search instead, click outside
+the search bar. When the panel is collapsed or scrolled out of view, suggestions
+appear in a list under the search bar instead. Nothing in the list is highlighted
+until you press Up or Down, except after a qualifier.
+
+A qualifier runs to the end of the box, so values with spaces work, such as
+`epic:release auto`. Typing a full value followed by a space also adds it. Adding
+a suggestion replaces the word or qualifier you typed with a pill.
+
+### Keys
+
+| Key | Where | What it does |
+| --- | --- | --- |
+| `/` | Anywhere except a text field or an open card | Scroll up and focus the search bar. |
+| Up, Down | Search bar | Move through suggestions. In an empty box, offer `project:`, `epic:`, and `tag:`. |
+| Tab | Search bar with text and a suggestion | Add the suggested filter. |
+| Enter | Search bar | Add the highlighted suggestion: the ringed chip, or the entry selected in the list. With none highlighted, keep the text and leave the box. |
+| Backspace | Empty search bar | Remove the newest pill. |
+| Escape | Search bar | Clear the text, then close the key list that an arrow key opened in an empty box, then clear the pills, then leave the box. |
+| Escape | Elsewhere on the board | Clear the pills and text. An open card or status menu closes first. |
 
 ## Table view
 
 Choose **Table** in the header's Board/Table switch to replace the board with a
-flat table of the visible tasks. Click any column heading to sort ascending, click it again to
+flat table of the visible tasks. The search bar and filters apply to it, and it
+lists every match without paging. Click any column heading to sort ascending, click it again to
 sort descending, and click a third time to restore the default. The default
 follows the configured column order, then each task's `order` within its column.
 Status sorts by column order, not alphabetically. CONFLICT comes first and OTHER
@@ -92,12 +156,13 @@ comes last.
 file. Hover over the value for the full date and time in your local time zone.
 A dash (—) appears when the file has no commit history or Git history is
 unavailable. Missing dates sort last in both directions. A commit by itself
-doesn't refresh the board. The date appears on the next board refresh, such as
-after a task file changes or you reload the page.
+doesn't refresh the board. MK reads Git again in the background during a board
+refresh, so the new date can need one more refresh, such as after a task file
+changes or you reload the page.
 
 Open **Filter** in the **Status** heading to select one or more statuses.
 Choose **All** to clear the selection. This filter applies only to the table
-and combines with the shared project, epic, and tag filters. The browser
+and combines with the search text and the selected filters. The browser
 saves your table sort and status selection in local storage and retains them
 when the board refreshes.
 

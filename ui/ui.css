@@ -463,8 +463,9 @@ th[aria-sort] .ss-sort {
   background: var(--ss-bg);
   color: var(--ss-text);
 }
-/* A closed <dialog> stays hidden; the flex rule above would show it. */
-dialog.ss-dialog:not([open]) {
+/* A closed <dialog> stays hidden; the flex rules above would show it. */
+dialog.ss-dialog:not([open]),
+dialog.ss-overlay:not([open]) {
   display: none;
 }
 dialog.ss-dialog::backdrop {
@@ -621,6 +622,7 @@ dialog.ss-dialog::backdrop {
 
 /* --------------------------------------------------------------- utility */
 
-.ss-hidden {
+.ss-hidden,
+[class*='ss-'][hidden] {
   display: none !important;
 }

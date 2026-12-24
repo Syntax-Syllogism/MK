@@ -31,8 +31,9 @@ its `title` or `description`.
 
 `npm test` runs the build, then `docs-theme.test.mjs`. That test checks that
 every locked package resolves from the public npm registry, and that the built
-site loads its fonts locally. Run it before you commit changes to `docs/` or
-`docs-site/`, because pull request CI doesn't run the docs site.
+site loads its fonts locally. Pull request CI (`docs-check.yml`) runs only the
+build and the sidebar test, so run `npm test` before you commit changes to
+`docs/` or `docs-site/`.
 
 `docs-site/astro.config.mjs` sets the base path, the explicit sidebar, and the
 shared theme. `docs-site/src/content.config.ts` loads `../docs` and maps

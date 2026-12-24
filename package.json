@@ -1,0 +1,12 @@
+{
+  "name": "mk-web-tests",
+  "private": true,
+  "description": "Pinned tools for the web UI tests",
+  "devDependencies": {
+    "linkedom": "0.18.15",
+    "playwright": "1.66.1"
+  },
+  "overrides": {
+    "domutils": "4.1.2"
+  }
+}

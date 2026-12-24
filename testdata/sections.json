@@ -1,0 +1,10 @@
+{
+  "columns": ["TODO", "IN PROGRESS", "DONE"],
+  "cases": [
+    {"name": "configured status", "task": {"status": "IN PROGRESS"}, "section": "IN PROGRESS"},
+    {"name": "conflict card", "task": {"status": "CONFLICT"}, "section": "CONFLICT"},
+    {"name": "parse error with a configured status", "task": {"status": "TODO", "parseError": "invalid frontmatter"}, "section": "OTHER"},
+    {"name": "unknown status", "task": {"status": "CUSTOM"}, "section": "OTHER"},
+    {"name": "missing status", "task": {"status": ""}, "section": "OTHER"}
+  ]
+}

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -56,6 +59,8 @@ func runServe(args []string) error {
 		commits: gitlog.NewCache(store.Dir(), log.Printf),
 		clients: make(map[chan string]bool),
 	}
+	// Read commit dates now so that the first page load usually has them.
+	srv.commits.Get(context.Background())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	watchResult := make(chan error, 1)
@@ -127,6 +132,13 @@ func (s *server) handler(host string, port int) http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 }
+
+// contentSecurityPolicy limits pages to this server's own assets. The hash
+// allows the one inline script in index.html, which sets the theme before first
+// paint; TestIndexSecurityHeaders fails when the two disagree.
+const contentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self' 'sha256-OiszCPcAhfARPmScETAPrAWUGbP73+dsRI7cbVhefic='; " +
+	"style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
 
 const maxUpdateBytes = 1 << 20
 
@@ -312,10 +324,11 @@ func (s *server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		Dependencies map[string]string `json:"dependencies,omitempty"`
 		Cycle        bool              `json:"cycle,omitempty"`
 		LastCommit   string            `json:"lastCommit,omitempty"`
+		Section      string            `json:"section"`
 	}
 	tasks := make([]webTask, 0, len(snapshot.Tasks))
 	for _, task := range board.SortForTable(snapshot.Tasks, snapshot.Columns) {
-		entry := webTask{Task: task, Content: task.RawBody, Hash: hex.EncodeToString(task.Hash[:]), Cycle: deps.Cycles[task.File]}
+		entry := webTask{Task: task, Content: task.RawBody, Hash: hex.EncodeToString(task.Hash[:]), Cycle: deps.Cycles[task.File], Section: board.Section(task, snapshot.Columns)}
 		if date, ok := dates[task.File]; ok {
 			entry.LastCommit = date.UTC().Format(time.RFC3339)
 		}
@@ -334,14 +347,18 @@ func (s *server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		tasks = append(tasks, entry)
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(struct {
+	data, err := json.Marshal(struct {
 		Columns  []string        `json:"columns"`
 		Tasks    []webTask       `json:"tasks"`
 		DocsDir  string          `json:"docsDir"`
 		Archived map[string]bool `json:"archived"`
 	}{snapshot.Columns, tasks, snapshot.Dir, snapshot.Archived})
+	if err != nil {
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	writeCacheable(w, r, data, true)
 }
 
 func serveIndex(w http.ResponseWriter, r *http.Request) {
@@ -349,11 +366,11 @@ func serveIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	serveEmbedded(w, "index.html", "text/html; charset=utf-8")
+	serveEmbedded(w, r, "index.html", "text/html; charset=utf-8")
 }
 
 func serveBoardScript(w http.ResponseWriter, r *http.Request) {
-	serveEmbedded(w, "board.js", "text/javascript; charset=utf-8")
+	serveEmbedded(w, r, "board.js", "text/javascript; charset=utf-8")
 }
 
 // uiTypes lists what /ui/ serves: the shared S&S stylesheet, its fonts and
@@ -375,10 +392,10 @@ func serveUI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	serveEmbedded(w, name, contentType)
+	serveEmbedded(w, r, name, contentType)
 }
 
-func serveEmbedded(w http.ResponseWriter, name, contentType string) {
+func serveEmbedded(w http.ResponseWriter, r *http.Request, name, contentType string) {
 	data, err := indexHTML.ReadFile(name)
 	if err != nil {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -386,5 +403,53 @@ func serveEmbedded(w http.ResponseWriter, name, contentType string) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if strings.HasPrefix(contentType, "text/html") {
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
+		w.Header().Set("X-Frame-Options", "DENY")
+	}
+	// WOFF2 is already compressed.
+	writeCacheable(w, r, data, contentType != "font/woff2")
+}
+
+// writeCacheable sends data with an ETag, so a browser can keep a copy and get
+// an empty 304 while it is unchanged. It revalidates on every use, so it never
+// shows stale content. compress gzips the body for clients that accept it.
+func writeCacheable(w http.ResponseWriter, r *http.Request, data []byte, compress bool) {
+	sum := sha256.Sum256(data)
+	// Weak, because the plain and gzipped bodies share it.
+	etag := `W/"` + hex.EncodeToString(sum[:16]) + `"`
+	h := w.Header()
+	h.Set("Cache-Control", "private, no-cache")
+	h.Set("ETag", etag)
+	if compress {
+		h.Set("Vary", "Accept-Encoding")
+	}
+	for _, candidate := range strings.Split(r.Header.Get("If-None-Match"), ",") {
+		if strings.TrimSpace(candidate) == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	if compress && acceptsGzip(r) {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		gz.Write(data) // Writes to a bytes.Buffer cannot fail.
+		gz.Close()
+		h.Set("Content-Encoding", "gzip")
+		data = buf.Bytes()
+	}
+	h.Set("Content-Length", strconv.Itoa(len(data)))
 	w.Write(data)
+}
+
+func acceptsGzip(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		name, params, _ := strings.Cut(part, ";")
+		if strings.TrimSpace(name) == "gzip" {
+			q, ok := strings.CutPrefix(strings.TrimSpace(params), "q=")
+			weight, err := strconv.ParseFloat(q, 64)
+			return !ok || err != nil || weight > 0
+		}
+	}
+	return false
 }

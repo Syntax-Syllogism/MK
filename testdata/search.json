@@ -1,0 +1,20 @@
+{
+  "cases": [
+    { "name": "fuzzy: sigma matches a final sigma", "query": "σ", "task": { "title": "λόγος" }, "match": true },
+    { "name": "substring: sigma is not a final sigma", "query": "σ", "task": { "content": "λόγος" }, "match": false },
+    { "name": "fuzzy: final sigma matches a capital", "query": "ς", "task": { "heading": "ΟΔΟΣ" }, "match": true },
+    { "name": "substring: capital sigma ends a word as a plain sigma", "query": "οσ", "task": { "content": "ΟΔΟΣ" }, "match": true },
+    { "name": "substring: capital sigma query", "query": "ΟΣ", "task": { "project": "οσ" }, "match": true },
+    { "name": "substring: final sigma is not a capital sigma", "query": "ος", "task": { "project": "ΟΣ" }, "match": false },
+    { "name": "fuzzy: dotted capital I only folds to itself", "query": "istanbul", "task": { "title": "İstanbul" }, "match": false },
+    { "name": "substring: dotted capital I lowers to i", "query": "istanbul", "task": { "content": "İstanbul" }, "match": true },
+    { "name": "fuzzy: dotted capital I query", "query": "İ", "task": { "title": "istanbul" }, "match": false },
+    { "name": "substring: dotted capital I query", "query": "İ", "task": { "tags": ["istanbul"] }, "match": true },
+    { "name": "fuzzy: long s folds to s", "query": "set", "task": { "title": "ſet" }, "match": true },
+    { "name": "substring: long s does not lower to s", "query": "set", "task": { "epic": "ſet" }, "match": false },
+    { "name": "fuzzy: micro sign folds to mu", "query": "Μ", "task": { "title": "µs" }, "match": true },
+    { "name": "substring: Kelvin sign lowers to k", "query": "k", "task": { "dependsOn": ["\u212a"] }, "match": true },
+    { "name": "fuzzy: beyond the basic plane", "query": "𐐨", "task": { "title": "𐐀" }, "match": true },
+    { "name": "fuzzy: a full stop is literal", "query": ".", "task": { "title": "ab" }, "match": false }
+  ]
+}

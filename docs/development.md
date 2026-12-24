@@ -33,12 +33,27 @@ The shared Syntax & Syllogism stylesheet and fonts in `ui/` are copied from the
 [docs-theme](https://github.com/Syntax-Syllogism/docs-theme) package; don't edit them
 here. Run `scripts/sync-ui.sh` to copy them from a docs-theme checkout next to
 this repo (or set `SS_UI_SOURCE`), or `scripts/sync-ui.sh --npm` to copy them from
-the release pinned in the script. CI runs `scripts/sync-ui.sh --npm --check` and
-fails if `ui/` has drifted.
+the release locked in `docs-site/package-lock.json`. CI runs
+`scripts/sync-ui.sh --npm --check` and fails if `ui/` has drifted, so run the
+`--npm` form when you upgrade docs-theme in the docs site.
 
 `main.go` declares the `version`, `commit`, and `date` variables that GoReleaser
 sets with `-ldflags`. The [GoReleaser config](https://github.com/Syntax-Syllogism/MK/blob/master/.goreleaser.yaml)
 builds the package from `.`, which includes `serve.go` and `tui.go`.
+
+## Page security
+
+The web board is served with a `Content-Security-Policy` and
+`X-Frame-Options: DENY`. The policy is `contentSecurityPolicy` in
+[`serve.go`](https://github.com/Syntax-Syllogism/MK/blob/master/serve.go). It
+allows scripts only from the server and the one inline theme script at the top
+of `index.html`, which the policy identifies by its SHA-256 hash. So:
+
+- Don't add inline event handlers (`onclick`, `oninput`, and so on) or inline
+  scripts to `index.html`. The browser blocks them. Attach listeners in
+  `board.js` instead.
+- If you change the theme script, update the `sha256-` value in the policy too.
+  `TestIndexSecurityHeaders` in `main_test.go` fails until the two match.
 
 ## Automated checks
 
@@ -55,14 +70,19 @@ quarantined tests in a separate step that cannot fail the build. Plain
 `go test ./...` runs every test, quarantined or not. The quarantine file is
 maintained by `ss-maint bot`; edit it by hand only to release a test you fixed.
 
+CI also runs `go mod tidy` and fails if it changes `go.mod` or `go.sum`. The
+release workflow runs `bash scripts/go-test.sh`, so it skips the same tests.
+
 The test files cover these areas:
 
 - `internal/board/*_test.go`: parsing, config, writes, batches, guarded restores,
   snapshots, watching, ordering, filters, and dependencies.
 - `internal/gitlog/*_test.go`: commit dates from Git history, the cache keyed by
-  `HEAD`, and folders outside a repository.
+  `HEAD`, reads that don't wait for Git, remembered failures, and folders outside
+  a repository.
 - `main_test.go`: the HTTP handlers and SSE, including error mapping, the
-  CONFLICT and OTHER write guards, and `lastCommit` on `/api/board`.
+  CONFLICT and OTHER write guards, `lastCommit` on `/api/board`, and the page's
+  security headers.
 - `tui_test.go`: TUI flag errors, and that `-version` does not open a store.
 - `internal/tui/*_test.go`: layout, navigation, reloads, dependencies,
   preferences, terminal sizes, card actions, undo, the keymap help and command
@@ -99,19 +119,24 @@ UPDATE_GOLDEN=1 go test ./internal/tui -run TestSampleScreens
 Run `go test -race ./...` when you change the store or the TUI's
 concurrency.
 
-The JavaScript tests exercise Markdown, filters, table sorting, the table status
-filter, saved table preferences, modal saves and reloads, and drag request
-construction using Node's built-in test runner.
+The JavaScript tests exercise Markdown, search and filters, column paging, table
+sorting, the table status filter, saved table preferences, modal saves and
+reloads, button listeners, and card click and drag events. They use Node's
+built-in test runner with [linkedom](https://github.com/WebReflection/linkedom) as the DOM. Both the Go and
+JavaScript tests read `testdata/sections.json`, so the column rules can't drift
+apart.
 
 ```bash
+PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci
 node --test board.test.cjs
 ```
 
-CI runs them on Linux. For browser rendering and native drag interactions, use
-the smoke test below.
+CI runs them on Linux. linkedom has no layout or native drag, so check those
+with the smoke test below.
 
 The docs site has its own checks, `cd docs-site && npm test`. Pull request CI
-doesn't run them. See [Documentation site](docs-site.md).
+builds the site and runs only the sidebar test, so run `npm test` before you
+commit changes to `docs/` or `docs-site/`. See [Documentation site](docs-site.md).
 
 ## Manual smoke testing
 
@@ -157,5 +182,6 @@ Change `test-work-items/` only to add or change a QA scenario on purpose.
 - `docs-site/`: the Astro project that builds the docs site. It only renders
   `docs/`.
 - `test-work-items/`: the QA fixtures. Copy them before you run MK.
-- `.github/workflows/`: `ci.yml` for the Go checks, `release.yml` for releases,
-  and `docs.yml` for the docs site.
+- `.github/workflows/`: `ci.yml` for the Go and web checks, `release.yml` for
+  releases, `docs-check.yml` for the docs site build on pull requests, and
+  `docs.yml` for publishing the docs site.

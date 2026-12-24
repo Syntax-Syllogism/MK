@@ -21,6 +21,15 @@ These endpoints have no authentication. See
 | `GET` | `/api/events` | Server-Sent Events stream of changes. |
 | `GET` | `/` | The web board page. |
 
+Pages are sent with a `Content-Security-Policy` that loads resources only from
+the same server, apart from `data:` images, and with `X-Frame-Options: DENY`, so
+another site cannot embed the board in a frame.
+
+The page, its assets, and `/api/board` are sent with an `ETag` and
+`Cache-Control: private, no-cache`. A browser keeps a copy and asks again each
+time, and gets `304 Not Modified` while nothing has changed. Text responses are
+gzipped for clients that send `Accept-Encoding: gzip`.
+
 ## Read the board
 
 `GET /api/board` returns the current state. The response is built from a
@@ -33,6 +42,7 @@ snapshot of the task folder.
     {
       "file": "write-install-notes.md",
       "status": "TODO",
+      "section": "TODO",
       "project": "MK",
       "epic": "SETUP",
       "order": 1,
@@ -56,6 +66,7 @@ snapshot of the task folder.
 | `columns` | Column names from `.kanban.yml`, in display order. |
 | `tasks[].file` | The task's file name, including `.md`. |
 | `tasks[].status`, `project`, `epic` | The frontmatter values. Empty strings when not set. |
+| `tasks[].section` | The column the task is shown in: one of `columns`, `CONFLICT`, or `OTHER`. A task whose status is `CONFLICT` is in `CONFLICT`. Otherwise a task with a `parseError` or a status that isn't a column is in `OTHER`. |
 | `tasks[].tags` | The frontmatter tags. `null` when not set. |
 | `tasks[].order` | Present only when the task has an `order` value. |
 | `tasks[].dependsOn` | Present only when the task has dependencies. |
@@ -70,9 +81,14 @@ snapshot of the task folder.
 | `docsDir` | The absolute path of the task folder. |
 | `archived` | An object whose keys are the `.md` file names directly in the archive folder (`archive_dir`, default `archive`), each set to `true`. Empty when nothing is archived, and `null` when the archive folder cannot be read. |
 
-`lastCommit` is recalculated when Git's `HEAD` changes, so a new commit appears
-in the next `GET /api/board` response. A commit does not send an `/api/events`
-message by itself.
+`GET /api/board` never waits for Git. It returns the commit dates read so far and
+starts a new read in the background, so a new commit appears in a response sent
+after that read finishes, not necessarily the next one. Shortly after startup,
+`lastCommit` can be missing until the first read is done. A read can time out,
+as can happen in a large repository, and is not retried while `HEAD` stays the
+same. If it was the first read, `lastCommit` stays missing. After an earlier
+successful read, the dates from that read are still sent. A commit does not send
+an `/api/events` message by itself.
 
 A file that contains Git conflict markers has `status` set to `CONFLICT`. See
 [Special cards](web-ui.md#special-cards).

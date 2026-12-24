@@ -2,13 +2,20 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -404,6 +411,46 @@ func TestBoardHTTPResponse(t *testing.T) {
 	}
 }
 
+func TestBoardHTTPSection(t *testing.T) {
+	dir := t.TempDir()
+	want := map[string]string{
+		"configured.md": "DOING",
+		"conflict.md":   "CONFLICT",
+		"broken.md":     "OTHER",
+		"unknown.md":    "OTHER",
+		"missing.md":    "OTHER",
+	}
+	writeTaskFile(t, dir, board.ConfigFileName, "columns:\n  - TODO\n  - DOING\n")
+	writeTaskFile(t, dir, "configured.md", "---\nstatus: DOING\n---\nbody")
+	writeTaskFile(t, dir, "conflict.md", "<<<<<<< HEAD\nstatus: DOING\n=======\nstatus: TODO\n>>>>>>> other\n")
+	writeTaskFile(t, dir, "broken.md", "---\nstatus: DOING\ntags: [\n---\nbody")
+	writeTaskFile(t, dir, "unknown.md", "---\nstatus: SOMEDAY\n---\nbody")
+	writeTaskFile(t, dir, "missing.md", "---\nproject: mk\n---\nbody")
+	store, err := board.Open(dir, board.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{store: store}
+	rec := httptest.NewRecorder()
+	srv.handleBoard(rec, httptest.NewRequest(http.MethodGet, "/api/board", nil))
+	var response struct {
+		Tasks []struct {
+			File    string `json:"file"`
+			Section string `json:"section"`
+		} `json:"tasks"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, task := range response.Tasks {
+		got[task.File] = task.Section
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("sections = %v, want %v", got, want)
+	}
+}
+
 func TestBoardHTTPLastCommit(t *testing.T) {
 	for _, inRepo := range []bool{false, true} {
 		name := "outside Git"
@@ -436,21 +483,48 @@ func TestBoardHTTPLastCommit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			srv := &server{store: store, commits: gitlog.NewCache(store.Dir(), t.Logf)}
-			rec := httptest.NewRecorder()
-			srv.handleBoard(rec, httptest.NewRequest(http.MethodGet, "/api/board", nil))
-			var response struct {
-				Tasks []map[string]any `json:"tasks"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-				t.Fatal(err)
-			}
+			// The log function is silent because a refresh can outlive the test.
+			srv := &server{store: store, commits: gitlog.NewCache(store.Dir(), func(string, ...any) {})}
 			wantCount := 1
 			if inRepo {
 				wantCount = 2
 			}
-			if rec.Code != http.StatusOK || len(response.Tasks) != wantCount {
-				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body)
+			type boardResponse struct {
+				Tasks []map[string]any `json:"tasks"`
+			}
+			get := func() boardResponse {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				srv.handleBoard(rec, httptest.NewRequest(http.MethodGet, "/api/board", nil))
+				var response boardResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+					t.Fatal(err)
+				}
+				if rec.Code != http.StatusOK || len(response.Tasks) != wantCount {
+					t.Fatalf("HTTP %d: %s", rec.Code, rec.Body)
+				}
+				return response
+			}
+			dated := func(response boardResponse) bool {
+				for _, task := range response.Tasks {
+					if _, present := task["lastCommit"]; present {
+						return true
+					}
+				}
+				return false
+			}
+			// Dates arrive on a later fetch. Outside Git they never do, so only
+			// poll long enough for several refreshes to finish.
+			wait := 500 * time.Millisecond
+			if inRepo {
+				wait = 10 * time.Second
+			}
+			response := get()
+			for deadline := time.Now().Add(wait); !dated(response) && time.Now().Before(deadline); response = get() {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if inRepo && !dated(response) {
+				t.Fatal("lastCommit never appeared")
 			}
 			for _, task := range response.Tasks {
 				date, present := task["lastCommit"]
@@ -638,6 +712,49 @@ func TestWebDropOrdersUnorderedTailAndReportsArchivedDependencies(t *testing.T) 
 	}
 }
 
+func TestBoardHTTPDoesNotWaitForGit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for git is a shell script")
+	}
+	bin := t.TempDir()
+	// Stands in for a slow git: it runs until the test creates the release file.
+	script := "#!/bin/sh\nwhile [ ! -f \"$MK_TEST_GIT/release\" ]; do sleep 0.05; done\n: > \"$MK_TEST_GIT/finished\"\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MK_TEST_GIT", bin)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := t.TempDir()
+	writeTaskFile(t, dir, "card.md", "---\nstatus: TODO\n---\nbody")
+	store, err := board.Open(dir, board.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{store: store, commits: gitlog.NewCache(store.Dir(), func(string, ...any) {})}
+	start := time.Now()
+	for i := 0; i < 2; i++ {
+		rec := httptest.NewRecorder()
+		srv.handleBoard(rec, httptest.NewRequest(http.MethodGet, "/api/board", nil))
+		if rec.Code != http.StatusOK || bytes.Contains(rec.Body.Bytes(), []byte("lastCommit")) {
+			t.Fatalf("HTTP %d: %s", rec.Code, rec.Body)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("/api/board took %v while git was running", elapsed)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "release"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(bin, "finished")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the background refresh never ran git")
+		}
+	}
+}
+
 func TestWebServesSharedUI(t *testing.T) {
 	handler := (&server{}).handler("127.0.0.1", 8080)
 	for _, tc := range []struct {
@@ -645,7 +762,7 @@ func TestWebServesSharedUI(t *testing.T) {
 		code              int
 	}{
 		{"/ui/ui.css", "text/css; charset=utf-8", 200},
-		{"/ui/fonts.css", "text/css; charset=utf-8", 200},
+		{"/ui/ui-fonts.css", "text/css; charset=utf-8", 200},
 		{"/ui/fonts/jetbrains-mono-latin-wght-normal.woff2", "font/woff2", 200},
 		{"/ui/fonts/OFL-jetbrains-mono.txt", "text/plain; charset=utf-8", 200},
 		{"/ui/missing.css", "", 404},
@@ -684,5 +801,81 @@ func TestIndexLoadsNoRemoteAssets(t *testing.T) {
 	}
 	if strings.Contains(string(data), "fonts.googleapis.com") || strings.Contains(string(data), "https://fonts.") {
 		t.Fatal("index.html loads remote fonts")
+	}
+}
+
+func TestIndexSecurityHeaders(t *testing.T) {
+	handler := (&server{}).handler("127.0.0.1", 8080)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d", rec.Code)
+	}
+	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("X-Frame-Options = %q, want DENY", got)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+	// Browsers normalise line endings before hashing an inline script.
+	page := strings.ReplaceAll(rec.Body.String(), "\r\n", "\n")
+	if strings.Count(page, "<script>") != 1 {
+		t.Fatal("index.html must have exactly one inline script for the CSP hash to cover")
+	}
+	_, script, _ := strings.Cut(page, "<script>")
+	script, _, _ = strings.Cut(script, "</script>")
+	sum := sha256.Sum256([]byte(script))
+	want := []string{
+		"default-src 'self'",
+		"script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'",
+		"style-src 'self' 'unsafe-inline'",
+		"img-src 'self' data:",
+		"frame-ancestors 'none'",
+	}
+	if got := rec.Header().Get("Content-Security-Policy"); got != strings.Join(want, "; ") {
+		t.Errorf("Content-Security-Policy = %q, want %q", got, strings.Join(want, "; "))
+	}
+	// The policy would block an inline handler attribute without an error here.
+	if handlers := regexp.MustCompile(`<[^>]*\son[a-z]+=`).FindAllString(page, -1); handlers != nil {
+		t.Errorf("index.html has inline event handlers: %q", handlers)
+	}
+}
+
+func TestCacheableResponses(t *testing.T) {
+	body := []byte(strings.Repeat("full text ", 200))
+	serve := func(header, value string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		rec := httptest.NewRecorder()
+		writeCacheable(rec, req, body, true)
+		return rec
+	}
+
+	plain := serve("", "")
+	if plain.Header().Get("Content-Encoding") != "" || plain.Body.String() != string(body) {
+		t.Fatal("a client without gzip support must get the plain body")
+	}
+	if refused := serve("Accept-Encoding", "gzip;q=0"); refused.Header().Get("Content-Encoding") != "" {
+		t.Fatal("gzip;q=0 must get the plain body")
+	}
+
+	zipped := serve("Accept-Encoding", "br, gzip")
+	reader, err := gzip.NewReader(zipped.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := io.ReadAll(reader)
+	if err != nil || string(decoded) != string(body) {
+		t.Fatalf("gzipped body does not round-trip: %v", err)
+	}
+
+	cached := serve("If-None-Match", plain.Header().Get("ETag"))
+	if cached.Code != http.StatusNotModified || cached.Body.Len() != 0 {
+		t.Fatalf("matching ETag: status %d, %d bytes", cached.Code, cached.Body.Len())
+	}
+	if other := serve("If-None-Match", `W/"other"`); other.Code != http.StatusOK {
+		t.Fatalf("different ETag: status %d", other.Code)
 	}
 }

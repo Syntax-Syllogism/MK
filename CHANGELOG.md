@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Added
+
+- The web board has a search bar above the Board and Table views. It matches text the way the terminal board's search does, shows selected filters as removable pills, and suggests values, including `project:`, `epic:` and `tag:` qualifiers
+- Each column shows 20 cards at a time, and filter chip rows collapse to their top values with "+N more"
+- `/api/board` reports each task's `section`, the column it is shown in
+
+### Changed
+
+- The web board no longer waits for Git: commit dates are read in the background, so a new commit can take one more refresh to appear
+- Web pages are served with a Content-Security-Policy and `X-Frame-Options: DENY`, so they can't be framed or run injected scripts
+- The shared stylesheet and fonts are updated to docs-theme 0.9.0
+- Board responses from the web board are compressed and revalidated, so repeat loads transfer less data
+
+### Fixed
+
+- The web board and the terminal board now place every task in the same column
+- A popup in the terminal board is drawn and resized according to the control that is receiving keys
+- A failed or slow Git history read is no longer retried on every board refresh
+- The web board's Copy path action works when the site is served over plain HTTP
+
+### Security
+
+- Patched vulnerable transitive dependencies
+
 ## [0.6.0] - 2026-12-22
 
 ### Changed

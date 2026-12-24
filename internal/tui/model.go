@@ -283,13 +283,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = max(1, msg.Width)
 		m.height = max(1, msg.Height)
-		if m.filterFind != nil {
-			m.filterFind.SetWidth(max(1, m.width-14))
+		// Help and logs cover another context, which has to fit when they close.
+		context := m.activeInput()
+		if context == inputHelp || context == inputLogs {
+			context = m.inputForMode(m.overlayMode)
 		}
-		m.ensureFilterFocus()
-		if m.search != nil {
+		// The palette and tag popups size themselves and never cover an input.
+		switch context {
+		case inputFilterFind:
+			m.filterFind.SetWidth(max(1, m.width-14))
+		case inputSearch:
 			m.search.SetWidth(max(1, m.width-3))
 		}
+		m.ensureFilterFocus()
+		// The preview stays under popups, help and logs, so re-render it
+		// whichever context has the keys.
 		if m.preview.task.File != "" {
 			m.renderPreview()
 		}

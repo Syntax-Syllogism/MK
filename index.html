@@ -24,7 +24,7 @@
       })();
     </script>
     <!-- Shared S&S app UI, vendored from docs-theme (scripts/sync-ui.sh). -->
-    <link rel="stylesheet" href="/ui/fonts.css" />
+    <link rel="stylesheet" href="/ui/ui-fonts.css" />
     <link rel="stylesheet" href="/ui/ui.css" />
     <style>
       /* MK-only rules. Tokens and components come from ui.css (accent: pink). */
@@ -36,6 +36,140 @@
         display: flex;
         align-items: center;
         gap: 0.75rem;
+      }
+
+      /* Header and search stay in view while the board scrolls. */
+      #page-top {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        padding-bottom: 0.75rem;
+        background: var(--ss-bg);
+      }
+      #page-top .ss-header {
+        padding-top: 1rem;
+        padding-bottom: 0.75rem;
+      }
+
+      /* Search */
+      #search-row {
+        position: relative;
+      }
+      #search-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.375rem;
+        box-sizing: border-box;
+        min-height: 2.75rem;
+        padding: 0.375rem 0.75rem;
+        border: 1px solid var(--ss-card);
+        border-radius: 0.625rem;
+        background: var(--ss-card);
+        color: var(--ss-muted);
+        cursor: text;
+      }
+      #search-bar:focus-within {
+        border-color: var(--ss-accent);
+      }
+      #search-bar svg {
+        flex: none;
+      }
+      #pills {
+        display: contents;
+      }
+      .pill,
+      .filter-ghost {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        padding: 0.125rem 0.25rem 0.125rem 0.5rem;
+        border-radius: 0.25rem;
+        background: var(--ss-accent);
+        color: var(--ss-on-accent);
+        font: 400 0.75rem/1.5 var(--ss-mono);
+        white-space: nowrap;
+      }
+      .pill-kind {
+        margin-right: 0.25rem;
+        opacity: 0.75;
+      }
+      .pill button {
+        padding: 0 0.25rem;
+        border: 0;
+        border-radius: 0.2rem;
+        background: none;
+        color: inherit;
+        font: 700 0.875rem/1 var(--ss-mono);
+        cursor: pointer;
+      }
+      .filter-ghost {
+        position: fixed;
+        z-index: 20;
+        padding-right: 0.5rem;
+        pointer-events: none;
+      }
+      #search {
+        flex: 1 1 12rem;
+        min-width: 8rem;
+        padding: 0.25rem 0;
+        border: 0;
+        outline: 0;
+        background: none;
+        color: var(--ss-text);
+        font: 400 0.9375rem var(--ss-mono);
+      }
+      #search::placeholder {
+        color: var(--ss-muted);
+      }
+      #search-hint,
+      #search-tally,
+      #search-clear,
+      #search-bar kbd {
+        font: 400 0.75rem var(--ss-mono);
+        white-space: nowrap;
+      }
+      #search-hint b {
+        color: var(--ss-accent);
+        font-weight: 400;
+      }
+      #search-bar kbd {
+        padding: 0 0.35rem;
+        border: 1px solid var(--ss-muted);
+        border-radius: 0.25rem;
+      }
+      #suggest-menu {
+        position: absolute;
+        z-index: 10;
+        top: calc(100% + 0.375rem);
+        left: 1.5rem;
+        width: min(30rem, calc(100% - 3rem));
+        padding: 0.25rem;
+        border: 1px solid var(--ss-accent);
+        border-radius: 0.5rem;
+        background: var(--ss-bg);
+        font: 400 0.8125rem var(--ss-mono);
+      }
+      .suggestion {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.375rem 0.625rem;
+        border-radius: 0.375rem;
+        cursor: pointer;
+      }
+      .suggestion[aria-selected="true"],
+      .suggestion:hover {
+        background: var(--ss-card);
+        color: var(--ss-accent);
+      }
+      .suggestion-kind,
+      #suggest-note {
+        color: var(--ss-muted);
+      }
+      #suggest-note {
+        padding: 0.375rem 0.625rem 0.25rem;
+        font-size: 0.6875rem;
       }
 
       /* Filters */
@@ -58,13 +192,6 @@
       #filter-header.collapsed #filter-chevron {
         transform: rotate(-90deg);
       }
-      #filter-clear {
-        padding: 0 0.25rem;
-        font-weight: 700;
-      }
-      #filter-clear:hover {
-        color: var(--ss-accent);
-      }
       #filter-region {
         margin-bottom: 2rem;
       }
@@ -81,6 +208,32 @@
       .filter-label {
         min-width: 5.5rem;
         color: var(--ss-muted);
+        font: 400 0.75rem var(--ss-mono);
+      }
+      .filter-container.aside {
+        opacity: 0.4;
+      }
+      .chip-count {
+        font-size: 0.625rem;
+        opacity: 0.75;
+      }
+      .filter-chip.zero[aria-pressed="false"] {
+        opacity: 0.35;
+      }
+      .filter-chip.hit[aria-pressed="false"] {
+        border-style: dashed;
+        border-color: var(--ss-accent);
+        color: var(--ss-text);
+        opacity: 1;
+      }
+      .filter-chip.next[aria-pressed="false"] {
+        border-style: solid;
+        border-color: var(--ss-accent);
+        box-shadow: 0 0 0 2px var(--ss-accent);
+        color: var(--ss-accent);
+        opacity: 1;
+      }
+      .filter-more {
         font: 400 0.75rem var(--ss-mono);
       }
 
@@ -103,6 +256,9 @@
         min-width: 0;
       }
       .column-header {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.5rem;
         padding-bottom: 0.5rem;
         border-bottom: 1px solid var(--ss-card);
       }
@@ -116,6 +272,35 @@
         border: 1px dashed transparent;
         border-radius: 0.75rem;
         transition: border-color 0.15s;
+      }
+      .column-empty {
+        margin-top: 0.75rem;
+        padding: 1rem;
+        border: 1px dashed var(--ss-card);
+        border-radius: 0.75rem;
+        color: var(--ss-muted);
+        font: 400 0.75rem var(--ss-mono);
+        text-align: center;
+      }
+      .column-pager {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-top: 0.75rem;
+      }
+      .column-pager button {
+        flex: 1 0 auto;
+        padding: 0.5rem 0.75rem;
+        border: 1px dashed var(--ss-muted);
+        border-radius: 0.5rem;
+        background: none;
+        color: var(--ss-muted);
+        font: 400 0.75rem var(--ss-mono);
+        cursor: pointer;
+      }
+      .column-pager button:hover {
+        border-color: var(--ss-accent);
+        color: var(--ss-accent);
       }
       .card-list.drag-over {
         border-color: var(--ss-accent);
@@ -145,6 +330,30 @@
       .card-epic {
         color: var(--ss-muted);
         font: 400 0.6875rem/1.5 var(--ss-mono);
+      }
+      /* Project and epic are buttons that add a filter; they look like text. */
+      button.card-project,
+      button.card-epic {
+        display: block;
+        width: fit-content;
+        max-width: 100%;
+        padding: 0;
+        border: 0;
+        background: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      button.ss-tag.card-filter {
+        cursor: pointer;
+      }
+      button.card-filter:hover {
+        color: var(--ss-accent);
+        text-decoration: underline;
+      }
+      mark {
+        background: none;
+        color: var(--ss-accent);
+        text-decoration: underline;
       }
       .card-title {
         margin: 0.25rem 0 0.75rem;
@@ -264,50 +473,87 @@
         .wordmark-full {
           display: none;
         }
+        #page-top {
+          position: static;
+        }
+        #search-hint,
+        #search-bar kbd {
+          display: none;
+        }
       }
     </style>
   </head>
   <body>
-    <header class="ss-app ss-header">
-      <div class="ss-brand">
-        <svg
-          viewBox="0 0 32 32"
-          width="32"
-          height="32"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="16" r="9" />
-          <circle cx="20" cy="16" r="9" />
-          <g fill="currentColor" stroke="none">
-            <circle cx="16" cy="13.5" r="1.1" />
-            <circle cx="14.5" cy="18" r="1.1" />
-            <circle cx="17.5" cy="18" r="1.1" />
-          </g>
-        </svg>
-        <div>
-          <div class="ss-wordmark">MK<span class="wordmark-full"> // Markdown Kanban</span></div>
-          <div id="sync-status" class="ss-status" role="status" aria-live="polite">synced</div>
+    <div id="page-top">
+      <header class="ss-app ss-header">
+        <div class="ss-brand">
+          <svg
+            viewBox="0 0 32 32"
+            width="32"
+            height="32"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="16" r="9" />
+            <circle cx="20" cy="16" r="9" />
+            <g fill="currentColor" stroke="none">
+              <circle cx="16" cy="13.5" r="1.1" />
+              <circle cx="14.5" cy="18" r="1.1" />
+              <circle cx="17.5" cy="18" r="1.1" />
+            </g>
+          </svg>
+          <div>
+            <div class="ss-wordmark">MK<span class="wordmark-full"> // Markdown Kanban</span></div>
+            <div id="sync-status" class="ss-status" role="status" aria-live="polite">synced</div>
+          </div>
+        </div>
+        <div class="header-actions">
+          <div class="ss-segmented" role="group" aria-label="View">
+            <button type="button" id="view-kanban" aria-pressed="true">Board</button>
+            <button type="button" id="view-table" aria-pressed="false">Table</button>
+          </div>
+          <button type="button" id="theme" class="ss-icon-btn" aria-label="Toggle Theme">
+            <span class="ss-sun" aria-hidden="true">☀</span><span class="ss-moon" aria-hidden="true">☾</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="search-row" class="ss-app">
+        <div id="search-bar">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.5" />
+            <path d="M13 13l4 4" />
+          </svg>
+          <span id="pills"></span>
+          <input
+            type="text"
+            id="search"
+            role="combobox"
+            aria-label="Search tasks"
+            aria-autocomplete="list"
+            aria-expanded="false"
+            aria-controls="suggestions"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <span id="search-hint" aria-live="polite"></span>
+          <span id="search-tally" aria-live="polite"></span>
+          <button type="button" id="search-clear" class="ss-link-btn hidden">clear</button>
+          <kbd aria-hidden="true">/</kbd>
+        </div>
+        <div id="suggest-menu" class="hidden">
+          <div id="suggestions" role="listbox" aria-label="Suggestions"></div>
+          <div id="suggest-note"></div>
         </div>
       </div>
-      <div class="header-actions">
-        <div class="ss-segmented" role="group" aria-label="View">
-          <button type="button" id="view-kanban" aria-pressed="true" onclick="setView('kanban')">Board</button>
-          <button type="button" id="view-table" aria-pressed="false" onclick="setView('table')">Table</button>
-        </div>
-        <button type="button" id="theme" class="ss-icon-btn" aria-label="Toggle Theme" onclick="toggleTheme()">
-          <span class="ss-sun" aria-hidden="true">☀</span><span class="ss-moon" aria-hidden="true">☾</span>
-        </button>
-      </div>
-    </header>
+    </div>
 
     <div id="filter-header-row" class="ss-app">
-      <div id="filter-header" class="ss-label" onclick="toggleFilters()">
+      <div id="filter-header" class="ss-label">
         <span id="filter-chevron">▾</span>
         <span id="filter-summary">filters</span>
-        <span id="filter-clear" title="Clear filters" onclick="event.stopPropagation(); clearFilters()">×</span>
       </div>
     </div>
     <div id="filter-region" class="ss-app">
@@ -344,8 +590,8 @@
     </main>
 
     <div id="modal-container" class="hidden">
-      <div class="ss-overlay" onclick="closeModal()">
-        <div class="modal ss-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-epic" onclick="event.stopPropagation()">
+      <div id="modal-overlay" class="ss-overlay">
+        <div id="modal-dialog" class="modal ss-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-epic">
           <div class="ss-dialog-header">
             <div class="modal-heading">
               <div id="modal-project" class="card-project"></div>
@@ -353,15 +599,15 @@
             </div>
             <div class="modal-actions">
               <span id="save-indicator" class="ss-status" role="status" aria-live="polite"></span>
-              <button type="button" id="copy-path-btn" class="ss-btn" onclick="copyFilePath()">Copy path</button>
-              <button type="button" id="discard-draft" class="ss-btn ss-btn-danger hidden" onclick="hideModal()">Discard draft</button>
-              <button type="button" id="close-btn" class="ss-btn" onclick="closeModal()">Close</button>
+              <button type="button" id="copy-path-btn" class="ss-btn">Copy path</button>
+              <button type="button" id="discard-draft" class="ss-btn ss-btn-danger hidden">Discard draft</button>
+              <button type="button" id="close-btn" class="ss-btn">Close</button>
             </div>
           </div>
           <div class="modal-tabs">
             <div class="ss-segmented" role="group" aria-label="Card view">
-              <button type="button" class="modal-tab active" id="tab-preview" aria-pressed="true" onclick="switchTab('preview')">Preview</button>
-              <button type="button" class="modal-tab" id="tab-edit" aria-pressed="false" onclick="switchTab('edit')">Edit</button>
+              <button type="button" class="modal-tab active" id="tab-preview" aria-pressed="true">Preview</button>
+              <button type="button" class="modal-tab" id="tab-edit" aria-pressed="false">Edit</button>
             </div>
           </div>
           <div id="modal-parse-error" class="ss-alert hidden" role="alert"></div>
@@ -372,7 +618,6 @@
                 class="ss-input ss-input-mono"
                 spellcheck="false"
                 aria-label="Task Markdown"
-                oninput="handleEdit()"
               ></textarea>
             </div>
             <div id="modal-body" class="ss-prose"></div>
@@ -385,7 +630,6 @@
               class="tag-input ss-input ss-input-sm ss-input-mono"
               placeholder="add tag…"
               aria-label="Add tag"
-              onkeydown="if (event.key === 'Enter') addTag(this.value);"
             />
           </div>
         </div>

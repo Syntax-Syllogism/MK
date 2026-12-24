@@ -299,6 +299,32 @@ func (m *Model) warningText() string {
 	}
 	return "WARNINGS\n" + strings.Join(entries, "\n\n")
 }
+
+// mainView draws the preview, or the board or table below the filter panel.
+func (m *Model) mainView() string {
+	if m.mode == modePreview {
+		header := m.renderPreviewHeader(true)
+		header = fitScreen(header, m.width, max(0, min(lineCount(header), m.height-3)))
+		return header + "\n" + m.preview.viewport.View()
+	}
+	var content string
+	if m.mode == modeTable || (m.mode == modeFilter && m.prevMode == modeTable) {
+		content = m.tableView()
+	} else {
+		content = m.boardView()
+	}
+	if filters := m.renderFilters(true); filters != "" {
+		return filters + "\n" + content
+	}
+	return content
+}
+
+// popup centres a bordered box over the body area.
+func (m *Model) popup(content string, verticalPadding int) string {
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(verticalPadding, 1).Render(content)
+	return lipgloss.Place(m.width, max(0, m.height-2), lipgloss.Center, lipgloss.Center, box)
+}
+
 func (m *Model) View() tea.View {
 	m.layout = layout{}
 	viewName := m.prefs.View
@@ -326,42 +352,25 @@ func (m *Model) View() tea.View {
 			status = danger.Render(m.toast)
 		}
 	}
+	// The context that receives keys also decides what is drawn.
 	var body string
-	switch m.mode {
-	case modePreview:
-		header := m.renderPreviewHeader(true)
-		header = fitScreen(header, m.width, max(0, min(lineCount(header), m.height-3)))
-		body = header + "\n" + m.preview.viewport.View()
-	case modeHelp, modeLogs:
+	switch context := m.activeInput(); context {
+	case inputHelp, inputLogs:
 		body = m.overlay.View()
+	case inputPalette:
+		body = m.popup(m.paletteView(), 0)
+	case inputTags:
+		body = m.popup(m.tagsView(), 1)
 	default:
-		var content string
-		if m.mode == modeTable || (m.mode == modeFilter && m.prevMode == modeTable) {
-			content = m.tableView()
-		} else {
-			content = m.boardView()
+		body = m.mainView()
+		switch context {
+		case inputSearch:
+			status = m.search.View()
+		case inputFilterFind:
+			status = m.filterFind.View()
+		case inputPreviewFind:
+			status = m.previewFindStatus()
 		}
-		body = content
-		if filters := m.renderFilters(true); filters != "" {
-			body = filters + "\n" + content
-		}
-	}
-	if m.tags != nil && m.mode != modeHelp && m.mode != modeLogs {
-		popup := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(1).Render(m.tagsView())
-		body = lipgloss.Place(m.width, max(0, m.height-2), lipgloss.Center, lipgloss.Center, popup)
-	}
-	if m.palette != nil && m.mode != modeHelp && m.mode != modeLogs {
-		popup := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1).Render(m.paletteView())
-		body = lipgloss.Place(m.width, max(0, m.height-2), lipgloss.Center, lipgloss.Center, popup)
-	}
-	if m.search != nil && m.mode != modeHelp && m.mode != modeLogs {
-		status = m.search.View()
-	}
-	if m.filterFind != nil && m.mode == modeFilter {
-		status = m.filterFind.View()
-	}
-	if m.mode == modePreview && m.preview.find != nil {
-		status = m.previewFindStatus()
 	}
 	screen := fitScreen(top, m.width, 1) + "\n" + fitScreen(body, m.width, max(0, m.height-2)) + "\n" + fitScreen(status, m.width, 1)
 	v := tea.NewView(fitScreen(screen, m.width, m.height))
