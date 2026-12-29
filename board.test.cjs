@@ -5,10 +5,18 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { parseHTML } = require("linkedom");
 
-const source = readFileSync(join(__dirname, "board.js"), "utf8");
-const page = readFileSync(join(__dirname, "index.html"), "utf8");
+const { renderMarkdown } = require("./markdown.js");
+const { collectFacets, failedKinds, matchesText, queryTerms, suggestionOptions } = require("./search.js");
+const { compareBy, formatAgo } = require("./table.js");
 
-// The smallest page with the elements board.js touches, nested as index.html nests them.
+const page = readFileSync(join(__dirname, "index.html"), "utf8");
+// The page's scripts, in the order it loads them. They share one global scope.
+const scripts = Array.from(parseHTML(page).document.querySelectorAll("script[src]"), (script) => {
+  const filename = join(__dirname, script.getAttribute("src"));
+  return { filename, source: readFileSync(filename, "utf8") };
+});
+
+// The smallest page with the elements the scripts touch, nested as index.html nests them.
 const sortButton = (key) => `<th><button class="th-sort" data-sort-key="${key}"><span class="sort-ind"></span></button></th>`;
 const div = (...ids) => ids.map((id) => `<div id="${id}"></div>`).join("");
 const button = (...ids) => ids.map((id) => `<button id="${id}"></button>`).join("");
@@ -68,7 +76,7 @@ function harness(storage = new Map(), markup = shell) {
     clearTimeout(id) { timers.delete(id); },
   });
   const run = (script) => vm.runInContext(script, ctx);
-  run(source);
+  for (const { filename, source } of scripts) vm.runInContext(source, ctx, { filename });
   run(`
     state.tasks = [
       { file: "a.md", content: "\\nbody\\n", tags: ["existing"], hash: "a-hash" },
@@ -95,17 +103,73 @@ function harness(storage = new Map(), markup = shell) {
 test("index.html has every element the test shell has", () => {
   const { document } = parseHTML(page);
   for (const { id } of parseHTML(shell).document.querySelectorAll("[id]")) assert.ok(document.getElementById(id), id);
-  // Loading board.js wires its listeners, and throws if an element is missing.
+  // Loading the scripts wires their listeners, and throws if an element is missing.
   harness(new Map(), page);
 });
 
 test("Markdown escapes source markup and restricts link schemes", () => {
-  const { run } = harness();
-  const result = run(`renderMarkdown("# <example> & text\\n> a quote\\n[doc](guide.md) [blocked](data:text/plain,example)")`);
+  const result = renderMarkdown("# <example> & text\n> a quote\n[doc](guide.md) [blocked](data:text/plain,example)");
   assert.match(result, /<h1>&lt;example&gt; &amp; text<\/h1>/);
   assert.match(result, /<blockquote>a quote<\/blockquote>/);
   assert.match(result, /href="guide\.md"[^>]+rel="noopener noreferrer"/);
   assert.doesNotMatch(result, /href="data:/);
+});
+
+test("Markdown shows fenced blocks literally", () => {
+  const body = "# comment\n- item\n* star\n*glob* and **bold**\n__init__ _under_ ~~gone~~\n[doc](guide.md)\n| a |\n|---|\n| <b> |\n`tick`";
+  const literal = body.replace("<b>", "&lt;b&gt;");
+  for (const [open, close] of [["```", "```"], ["```sh", "```"], ["```c++ title", "````"], ["  ```", "  ```"]]) {
+    assert.equal(renderMarkdown(`${open}\n${body}\n${close}`), `<pre><code>${literal}</code></pre>`, open);
+  }
+  // A longer fence may hold a shorter one.
+  assert.equal(renderMarkdown("````\n```\n# x\n```\n````"), "<pre><code>```\n# x\n```</code></pre>");
+  assert.equal(renderMarkdown("```\n```"), "<pre><code></code></pre>");
+  // Text around and between fences is still Markdown.
+  assert.equal(
+    renderMarkdown("# Title\n```\n# one\n```\n*em*\n```\n- two\n```\n## End"),
+    "<h1>Title</h1>\n<pre><code># one</code></pre>\n<em>em</em>\n<pre><code>- two</code></pre>\n<h2>End</h2>",
+  );
+});
+
+test("Markdown shows inline code spans literally", () => {
+  assert.equal(
+    renderMarkdown("run `ls *.md *` or `__init__` with *care*"),
+    "run <code>ls *.md *</code> or <code>__init__</code> with <em>care</em>",
+  );
+  assert.equal(renderMarkdown("``a ` b`` and `<x> **y**`"), "<code>a ` b</code> and <code>&lt;x&gt; **y**</code>");
+  assert.equal(renderMarkdown("# Use `#`"), "<h1>Use <code>#</code></h1>");
+  assert.equal(renderMarkdown("[`a_b`](guide.md)"), '<a href="guide.md" target="_blank" rel="noopener noreferrer"><code>a_b</code></a>');
+  // Code is not a link target, and a pipe inside it does not split a cell.
+  assert.equal(renderMarkdown("[x](`guide.md`)"), "[x](<code>guide.md</code>)");
+  assert.match(renderMarkdown("| h |\n|---|\n| `a|b` |"), /<td><code>a\|b<\/code><\/td>/);
+  assert.equal(renderMarkdown("a ` lone tick"), "a ` lone tick");
+});
+
+test("card text cannot forge a code placeholder", () => {
+  assert.equal(renderMarkdown("\u00000\u0000 `real` \u00001\u0000"), "\ufffd0\ufffd <code>real</code> \ufffd1\ufffd");
+});
+
+test("search logic needs no page", () => {
+  const tasks = [
+    { title: "kite", project: "B", tags: ["web"] },
+    { title: "moss", project: "A", tags: ["web", "api"] },
+  ];
+  const selected = { project: new Set(), epic: new Set(), tag: new Set(["api"]) };
+  assert.deepEqual(failedKinds(tasks[0], selected), ["tag"]);
+  assert.deepEqual(failedKinds(tasks[1], selected), []);
+  assert.deepEqual(queryTerms("kite web tag:a b"), ["kite", "web"]);
+  const facets = collectFacets(tasks, selected, queryTerms("moss"), (a, b) => a.localeCompare(b));
+  assert.deepEqual(facets.project.map(({ value, count }) => [value, count]), [["A", 1], ["B", 0]]);
+  assert.deepEqual(suggestionOptions("tag:we", facets, selected), [{ kind: "tag", value: "web", count: 1 }]);
+});
+
+test("table sorting needs no page", () => {
+  const rows = [{ section: "DONE" }, { section: "OTHER" }, { section: "TODO" }, { section: "CONFLICT" }]
+    .map((task, index) => [task, index]);
+  const order = (dir) => [...rows].sort(compareBy({ key: "status", dir }, ["TODO", "DONE"])).map(([task]) => task.section);
+  assert.deepEqual(order("asc"), ["CONFLICT", "TODO", "DONE", "OTHER"]);
+  assert.deepEqual(order("desc"), ["OTHER", "DONE", "TODO", "CONFLICT"]);
+  assert.equal(formatAgo("2026-01-01T00:00:00Z", Date.parse("2026-01-04T00:00:00Z")), "3d ago");
 });
 
 function tableFixture(storage) {
@@ -221,7 +285,6 @@ test("table preferences round-trip and ignore malformed or obsolete entries", ()
 
 test("latest commit cells show a relative label, local tooltip and missing placeholder", () => {
   const { run, table, element } = tableFixture();
-  assert.equal(run('formatAgo("2026-01-01T00:00:00Z", Date.parse("2026-01-04T00:00:00Z"))'), "3d ago");
   const localDate = run('new Date("2026-01-01T00:00:00Z").toLocaleString()');
   assert.equal(element("table-body").querySelector("td[title]").getAttribute("title"), localDate);
   assert.match(table(), /<td>—<\/td>/);
@@ -581,11 +644,9 @@ test("search text matches the same fields, the same way, as the TUI", () => {
 test("search fixture folds and lowers Unicode as the TUI does", () => {
   const { cases } = JSON.parse(readFileSync(join(__dirname, "testdata", "search.json"), "utf8"));
   assert.ok(cases.length);
-  const { run } = harness();
   // The fixture's Go test proves the TUI gives these same answers.
   for (const { name, query, task, match } of cases) {
-    run(`state.tasks = [${JSON.stringify(task)}]; state.searchText = ${JSON.stringify(query)}`);
-    assert.equal(run("isTaskVisible(state.tasks[0])"), match, name);
+    assert.equal(matchesText(task, queryTerms(query)), match, name);
   }
 });
 

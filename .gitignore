@@ -6,6 +6,9 @@ mk.exe
 # GoReleaser
 dist/
 
+# Web test dependencies
+/node_modules/
+
 # Docs site (Astro Starlight)
 docs-site/node_modules/
 docs-site/dist/

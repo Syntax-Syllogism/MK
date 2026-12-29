@@ -29,6 +29,8 @@ jobs:
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && fromJSON(needs.choose-runner.outputs.runs-on)) || (matrix.os == 'windows-latest' && fromJSON(needs.choose-runner.outputs.windows-runs-on)) || matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The self-hosted ss-win VM has only Git's cmd dir (git.exe) on PATH; add
       # Git\bin so the `shell: bash` steps below resolve Git Bash, as they do on
@@ -98,7 +100,9 @@ jobs:
     runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Install web test dependencies

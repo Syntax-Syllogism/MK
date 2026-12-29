@@ -54,7 +54,8 @@ below.
 
 Click a card to open it. The modal has two tabs:
 
-- **Preview** shows the rendered Markdown. It opens first.
+- **Preview** shows the rendered Markdown. It opens first. Fenced code blocks
+  and inline code show exactly as written.
 - **Edit** shows the raw Markdown. Edits save about a second after you stop
   typing. The header shows `typing...`, `saving...`, and `saved` as this happens.
 

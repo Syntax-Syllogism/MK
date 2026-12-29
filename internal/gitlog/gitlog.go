@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +16,13 @@ import (
 	"time"
 )
 
-const lookupTimeout = 5 * time.Second
+const (
+	// lookupTimeout bounds the quick questions about HEAD.
+	lookupTimeout = 5 * time.Second
+	// historyTimeout bounds a history read. The first one walks every commit,
+	// which takes far longer on an old repository. No caller waits for it.
+	historyTimeout = 2 * time.Minute
+)
 
 type gitRunner func(ctx context.Context, dir string, args ...string) ([]byte, error)
 
@@ -78,32 +85,13 @@ func hasGitEntry(dir string) bool {
 	}
 }
 
-// LastCommits returns committer dates keyed by file name. A directory without
-// Git history, or a lookup that exceeds its deadline, returns an empty map.
-func LastCommits(ctx context.Context, dir string) (map[string]time.Time, error) {
-	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+// readHistory returns the committer date of each file that the commits in revs
+// touched, taken from the first commit Git lists for it. That commit need not
+// have the latest date. revs is a commit or a range.
+func readHistory(ctx context.Context, dir, revs string, run gitRunner) (map[string]time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, historyTimeout)
 	defer cancel()
-	head, err := headCommit(ctx, dir, runGit)
-	if head == "" && err == nil {
-		return map[string]time.Time{}, nil
-	}
-	var dates map[string]time.Time
-	if err == nil {
-		dates, err = readHistory(ctx, dir, head, runGit)
-	}
-	if err == nil {
-		return dates, nil
-	}
-	var exit *exec.ExitError
-	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, context.DeadlineExceeded) ||
-		(errors.As(err, &exit) && (exit.ExitCode() == 1 || bytes.Contains(exit.Stderr, []byte("not a git repository")))) {
-		return map[string]time.Time{}, nil
-	}
-	return nil, err
-}
-
-func readHistory(ctx context.Context, dir, head string, run gitRunner) (map[string]time.Time, error) {
-	out, err := run(ctx, dir, "log", "--format=%x00%cI", "--name-only", "-z", "--relative", "--no-renames", "--no-show-signature", head, "--", ".")
+	out, err := run(ctx, dir, "log", "--format=%x00%cI", "--name-only", "-z", "--relative", "--no-renames", "--no-show-signature", revs, "--", ".")
 	if err != nil {
 		return nil, err
 	}
@@ -177,8 +165,6 @@ func (c *Cache) Get(ctx context.Context) map[string]time.Time {
 
 // refresh is the only writer of the cached history, and only one runs at a time.
 func (c *Cache) refresh(ctx context.Context, done chan struct{}) {
-	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
 	defer func() {
 		c.mu.Lock()
 		c.refreshing = nil
@@ -186,8 +172,10 @@ func (c *Cache) refresh(ctx context.Context, done chan struct{}) {
 		close(done)
 	}()
 
-	head, err := headCommit(ctx, c.dir, c.run)
-	absent := head == "" && (err == nil || noHistory(ctx, c.dir, c.run, err))
+	lookup, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	head, err := headCommit(lookup, c.dir, c.run)
+	absent := head == "" && (err == nil || noHistory(lookup, c.dir, c.run, err))
 	if absent {
 		c.store("", nil)
 	}
@@ -195,18 +183,61 @@ func (c *Cache) refresh(ctx context.Context, done chan struct{}) {
 	if (absent || err == nil) && head != c.failed {
 		c.failed = ""
 	}
-	if err == nil && head != "" && head != c.head && head != c.failed {
-		var dates map[string]time.Time
-		dates, err = readHistory(ctx, c.dir, head, c.run)
-		if err == nil {
-			c.store(head, dates)
-		} else {
-			c.failed = head
+	if err != nil {
+		// Every fetch repeats the lookup, so only its first failure is logged.
+		var exit *exec.ExitError
+		if !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+			c.warn.Do(func() { c.log("Git commit dates unavailable for %s: %v", c.dir, err) })
 		}
+		return
 	}
-	var exit *exec.ExitError
-	if err != nil && c.logf != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
-		c.warn.Do(func() { c.logf("Git commit dates unavailable for %s: %v", c.dir, err) })
+	if head == "" || head == c.head || head == c.failed {
+		return
+	}
+	dates, err := c.read(ctx, head)
+	if err != nil {
+		c.failed = head
+		c.log("Git commit dates unavailable for %s at %s: %v", c.dir, head, err)
+		return
+	}
+	c.store(head, dates)
+}
+
+// read returns the dates as of head. It reads only the commits made since the
+// last read if they extend that commit in a straight line, and all of history
+// otherwise.
+func (c *Cache) read(ctx context.Context, head string) (map[string]time.Time, error) {
+	if c.head == "" || !c.extends(ctx, c.head, head) {
+		return readHistory(ctx, c.dir, head, c.run)
+	}
+	newer, err := readHistory(ctx, c.dir, c.head+".."+head, c.run)
+	if err != nil {
+		return nil, err
+	}
+	// Callers may still be reading the old map.
+	dates := maps.Clone(c.dates)
+	// A full read lists these commits first, so they win even if backdated.
+	maps.Copy(dates, newer)
+	return dates, nil
+}
+
+// extends reports whether head is old with more commits on top, none of them a
+// merge. A merge can change the order Git lists older commits in. It is also
+// false after a rebase, a reset or a switch to another branch, and when Git
+// cannot tell.
+func (c *Cache) extends(ctx context.Context, old, head string) bool {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	if _, err := c.run(ctx, c.dir, "merge-base", "--is-ancestor", old, head); err != nil {
+		return false
+	}
+	merge, err := c.run(ctx, c.dir, "rev-list", "--max-count=1", "--min-parents=2", old+".."+head)
+	return err == nil && len(merge) == 0
+}
+
+func (c *Cache) log(format string, args ...any) {
+	if c.logf != nil {
+		c.logf(format, args...)
 	}
 }
 

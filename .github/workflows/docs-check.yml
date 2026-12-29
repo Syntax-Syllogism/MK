@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   choose-runner:
-    uses: Syntax-Syllogism/workflows/.github/workflows/choose-runner.yml@3c1bca650526784ca0c938acd132c75cc89bdeb5 # workflows/v2
+    uses: Syntax-Syllogism/workflows/.github/workflows/choose-runner.yml@95fcb341ef9abe06575cdb3f7c5838c1ca912bbb # workflows/v4
     secrets:
       RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
 
@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

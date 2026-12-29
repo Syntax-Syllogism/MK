@@ -18,6 +18,18 @@ updates:
         update-types:
           - 'minor'
           - 'patch'
+  # The web tests' tools. package.json also overrides `domutils`, to replace the
+  # vulnerable 3.x that htmlparser2 10 (used by linkedom) asks for. Remove the
+  # override once linkedom depends on an htmlparser2 that asks for domutils 4.
+  - package-ecosystem: 'npm'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    groups:
+      npm-minor-patch:
+        update-types:
+          - 'minor'
+          - 'patch'
   - package-ecosystem: 'npm'
     directory: '/docs-site'
     schedule:

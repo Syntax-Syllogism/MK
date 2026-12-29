@@ -28,88 +28,13 @@ let state = {
 
 const pageSize = 20;
 const chipsPerRow = 8;
-const filterKinds = ["project", "epic", "tag"];
 let facets = { project: [], epic: [], tag: [] };
 
-const filterSet = (kind) =>
-  ({ project: state.activeProjects, epic: state.activeEpics, tag: state.activeTags })[kind];
-
-const taskValues = (t, kind) => {
-  if (kind === "tag") return t.tags || [];
-  if (kind === "epic") return [t.epic || "NO EPIC"];
-  return t.project ? [t.project] : [];
-};
-
-// A project:, epic: or tag: qualifier runs to the end of the input, so values
-// may contain spaces. Only the text before it filters cards.
-const parseSearch = (text) => {
-  const match = /(^|\s)(project|epic|tag):/i.exec(text);
-  if (!match) return { query: text, qualifier: null };
-  return {
-    query: text.slice(0, match.index),
-    qualifier: {
-      kind: match[2].toLowerCase(),
-      partial: text.slice(match.index + match[0].length).trim(),
-      start: match.index + match[1].length,
-    },
-  };
-};
-
-// Terms keep their case: fuzzy matching folds it, substring matching lowers it.
-const searchTerms = () => parseSearch(state.searchText).query.split(/\s+/).filter(Boolean);
-
+// search.js, markdown.js and table.js load first and hold the pure logic.
+const selectedFilters = () => ({ project: state.activeProjects, epic: state.activeEpics, tag: state.activeTags });
+const filterSet = (kind) => selectedFilters()[kind];
+const searchTerms = () => queryTerms(state.searchText);
 const isFiltering = () => state.pills.length > 0 || searchTerms().length > 0;
-
-// Go's strings.ToLower lowers each rune on its own. toLowerCase differs for two:
-// it turns İ into two characters and a word-final Σ into ς.
-const goLower = (value) => String(value ?? "").replaceAll("İ", "i").replaceAll("Σ", "σ").toLowerCase();
-
-// The TUI's fuzzy matcher compares runes by Unicode simple case folding, as a
-// regular expression with the i and u flags does: σ, ς and Σ are all equal.
-const foldPatterns = new Map();
-const foldPattern = (char) => {
-  let pattern = foldPatterns.get(char);
-  if (!pattern) {
-    pattern = new RegExp(`^\\u{${char.codePointAt(0).toString(16)}}$`, "iu");
-    foldPatterns.set(char, pattern);
-  }
-  return pattern;
-};
-
-// Positions of the patterns' characters in hay, in order, or null. hay is an
-// array of code points.
-const subsequence = (patterns, hay) => {
-  const hits = [];
-  for (let i = 0; i < hay.length && hits.length < patterns.length; i++) {
-    if (patterns[hits.length].test(hay[i])) hits.push(i);
-  }
-  return hits.length === patterns.length ? hits : null;
-};
-
-// Tasks are replaced on every board fetch, so their lowered text can be cached.
-const searchCache = new WeakMap();
-const searchFields = (t) => {
-  let fields = searchCache.get(t);
-  if (!fields) {
-    fields = {
-      fuzzy: [t.title, t.heading].map((value) => [...String(value ?? "")]),
-      substring: [t.content, t.project, t.epic, ...(t.tags || []), ...(t.dependsOn || [])].map(goLower),
-    };
-    searchCache.set(t, fields);
-  }
-  return fields;
-};
-
-// The browser's copy of Filter.MatchesQuery in internal/board/filter.go.
-const matchesText = (t, terms) => {
-  if (!terms.length) return true;
-  const { fuzzy, substring } = searchFields(t);
-  return terms.every((term) => {
-    const patterns = [...term].map(foldPattern);
-    const needle = goLower(term);
-    return fuzzy.some((hay) => subsequence(patterns, hay)) || substring.some((value) => value.includes(needle));
-  });
-};
 
 // Marks each term's contiguous occurrence in text, else its subsequence.
 const highlight = (text, terms) => {
@@ -130,78 +55,9 @@ const highlight = (text, terms) => {
     .join("");
 };
 
-// The filter groups this task fails.
-const failedKinds = (t) =>
-  filterKinds.filter((kind) => {
-    const set = filterSet(kind);
-    return set.size > 0 && !taskValues(t, kind).some((value) => set.has(value));
-  });
-
-// Every value on the board, per group. `count` is what the chip shows: tasks
-// matching the text and the other groups' selections. `ranked` ignores the text,
-// so rows do not reshuffle on every keystroke.
-const collectFacets = () => {
-  const groups = { project: new Map(), epic: new Map(), tag: new Map() };
-  const terms = searchTerms();
-  for (const t of state.tasks) {
-    const failed = failedKinds(t);
-    const text = matchesText(t, terms);
-    for (const kind of filterKinds) {
-      const counts = failed.every((other) => other === kind);
-      for (const value of new Set(taskValues(t, kind))) {
-        let entry = groups[kind].get(value);
-        if (!entry) groups[kind].set(value, (entry = { value, count: 0, ranked: 0, total: 0 }));
-        entry.total++;
-        if (!counts) continue;
-        entry.ranked++;
-        if (text) entry.count++;
-      }
-    }
-  }
-  return Object.fromEntries(
-    filterKinds.map((kind) => [
-      kind,
-      [...groups[kind].values()].sort(
-        (a, b) => b.ranked - a.ranked || b.total - a.total || tableCollator.compare(a.value, b.value),
-      ),
-    ]),
-  );
-};
-
-// What the typed text is looking for among the filter values: the qualifier's
-// partial value, or a last word of two or more characters.
-const probe = () => {
-  const { query, qualifier } = parseSearch(state.searchText);
-  if (qualifier) return { kinds: [qualifier.kind], needle: goLower(qualifier.partial) };
-  const word = goLower(query.trim().split(/\s+/).pop());
-  return [...word].length >= 2 ? { kinds: filterKinds, needle: word } : null;
-};
-
-const matchesProbe = (wanted, kind, value) =>
-  Boolean(wanted) && wanted.kinds.includes(kind) && goLower(value).includes(wanted.needle);
-
-const suggestionOptions = () => {
-  if (!state.searchText.trim()) {
-    return filterKinds.map((key) => ({ key, count: facets[key].length }));
-  }
-  const wanted = probe();
-  if (!wanted) return [];
-  const exact = parseSearch(state.searchText).qualifier
-    ? (option) => goLower(option.value) === wanted.needle
-    : () => false;
-  const prefix = (option) => goLower(option.value).startsWith(wanted.needle);
-  return wanted.kinds
-    .flatMap((kind) =>
-      facets[kind]
-        .filter(({ value }) => !filterSet(kind).has(value) && matchesProbe(wanted, kind, value))
-        .map(({ value, count }) => ({ kind, value, count })),
-    )
-    .sort((a, b) => exact(b) - exact(a) || prefix(b) - prefix(a) || b.count - a.count);
-};
-
 const render = () => {
   endFlights();
-  facets = collectFacets();
+  facets = collectFacets(state.tasks, selectedFilters(), searchTerms(), tableCollator.compare);
   renderSearch();
   renderFilters();
   const kanbanView = document.getElementById("kanban-view");
@@ -221,13 +77,6 @@ const render = () => {
   }
   renderSuggestions();
 };
-
-const escapeHtml = (s) =>
-  String(s ?? "").replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
-  );
 
 const renderCard = (t, terms = []) => {
   const dependencies = t.dependsOn || [];
@@ -372,7 +221,7 @@ const attachCardListeners = (container) => {
   });
 };
 
-const isTaskVisible = (t) => failedKinds(t).length === 0 && matchesText(t, searchTerms());
+const isTaskVisible = (t) => failedKinds(t, selectedFilters()).length === 0 && matchesText(t, searchTerms());
 
 let draggedFile = null;
 let dragCompleted = false;
@@ -755,106 +604,8 @@ const closeModal = async () => {
   hideModal();
 };
 
-const safeLink = (url) => {
-  // The input is already HTML-escaped. Reject controls and markup introduced
-  // by earlier Markdown transforms before placing it into an attribute.
-  if (/[\s<>"\\\u0000-\u001f\u007f]/.test(url) || url.startsWith("//")) return false;
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url)?.[1];
-  return !scheme || ["http", "https", "mailto"].includes(scheme.toLowerCase());
-};
-
-const renderMarkdown = (md) => {
-  if (!md) return "";
-  md = escapeHtml(md);
-  // 1. Pre-process: Handle Tables first
-  // This regex looks for a header row, a separator row, and subsequent body rows
-  md = md.replace(/^\|(.+)\|\n(?:\|[\s\-\|]+\|)\n((?:\|.+\|\n?)*)/gim, (match, header, body) => {
-      const parseRow = (row) => row.split('|')
-          .filter(cell => cell.trim() !== '')
-          .map(cell => `<td>${cell.trim()}</td>`)
-          .join('');
-
-      const headerRow = `<tr>${parseRow(header).replace(/td>/g, 'th>')}</tr>`;
-      const bodyRows = body.trim().split('\n').map(row => `<tr>${parseRow(row)}</tr>`).join('');
-
-      return `<table><thead>${headerRow}</thead><tbody>${bodyRows}</tbody></table>`;
-  });
-  return (
-    md
-      // This looks for triple backticks and wraps the content in <pre><code>
-      .replace(/```(?:[a-z]+)?\n([\s\S]*?)\n```/g, '<pre><code>$1</code></pre>')
-      // 2. Block Elements
-      .replace(/^##### (.*$)/gim, "<h5>$1</h5>")
-      .replace(/^#### (.*$)/gim, "<h4>$1</h4>")
-      .replace(/^### (.*$)/gim, "<h3>$1</h3>")
-      .replace(/^## (.*$)/gim, "<h2>$1</h2>")
-      .replace(/^# (.*$)/gim, "<h1>$1</h1>")
-      .replace(/^&gt; (.*$)/gim, "<blockquote>$1</blockquote>")
-
-      // 3. Lists (Unordered)
-      .replace(/^\s*[\-\*] (.*$)/gim, "<ul><li>$1</li></ul>")
-      .replace(/<\/ul>\s*<ul>/gim, "") // Merges consecutive list items
-
-      // 4. Inline Elements
-      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>") // Bold
-      .replace(/\b_(\S(.*?)\S)_\b/g, '<u>$1</u>') // Underline
-      .replace(/\*(.*?)\*/g, "<em>$1</em>") // Italics
-      .replace(/`(.*?)`/g, "<code>$1</code>") // Inline code
-      .replace(/~~(.*?)~~/g, "<del>$1</del>") // Strikethrough
-
-      // 5. Links [text](url)
-      .replace(
-        /\[([^\]]+)\]\(([^\)]+)\)/g,
-        (match, label, url) => safeLink(url)
-        ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
-        : match,
-      )
-      .trim()
-  );
-};
-
 // The server decides each card's section with board.Section, as the TUI does.
 const taskSection = (task) => task.section;
-
-const tableSortKeys = new Set(["file", "project", "epic", "status", "tags", "lastCommit"]);
-const tableCollator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-
-const tableDate = (value) => {
-  const timestamp = Date.parse(value);
-  return Number.isNaN(timestamp) ? null : timestamp;
-};
-
-const compareBy = ({ key, dir }) => {
-  const ranks = new Map(state.columns.map((status, index) => [status, index + 1]));
-  ranks.set("CONFLICT", 0);
-  ranks.set("OTHER", state.columns.length + 1);
-  const value = (task) => {
-    if (key === "status") return ranks.get(taskSection(task));
-    if (key === "lastCommit") return tableDate(task.lastCommit);
-    if (key === "tags") return (task.tags || []).join(", ") || null;
-    return task[key] || null;
-  };
-  const direction = dir === "asc" ? 1 : -1;
-  return ([a, aIndex], [b, bIndex]) => {
-    const av = value(a);
-    const bv = value(b);
-    if (av === null || bv === null) {
-      return Number(av === null) - Number(bv === null) || aIndex - bIndex;
-    }
-    const comparison = typeof av === "number" ? av - bv : tableCollator.compare(av, bv);
-    return direction * comparison || aIndex - bIndex;
-  };
-};
-
-const formatAgo = (iso, now = Date.now()) => {
-  const elapsed = now - Date.parse(iso);
-  const seconds = Math.floor(Math.abs(elapsed) / 1000);
-  if (seconds < 60) return "just now";
-  const units = [[31536000, "y"], [2592000, "mo"], [86400, "d"], [3600, "h"], [60, "m"]];
-  const [size, unit] = units.find(([size]) => seconds >= size);
-  const label = `${Math.floor(seconds / size)}${unit}`;
-  return elapsed < 0 ? `in ${label}` : `${label} ago`;
-};
 
 const latestCommitCell = (iso) => {
   const timestamp = tableDate(iso);
@@ -917,7 +668,7 @@ const renderTable = () => {
   const tasks = state.activeStatuses.size
     ? visible.filter(([task]) => state.activeStatuses.has(taskSection(task)))
     : visible;
-  if (state.tableSort) tasks.sort(compareBy(state.tableSort));
+  if (state.tableSort) tasks.sort(compareBy(state.tableSort, state.columns));
   if (visible.length && !tasks.length) {
     body.innerHTML = '<tr><td colspan="6">No tasks match the status filter.</td></tr>';
     return;
@@ -946,7 +697,7 @@ const renderFilters = () => {
   document.getElementById("filter-summary").innerText =
     n === 0 ? "filters" : `filters (${n})`;
 
-  const wanted = probe();
+  const wanted = probe(state.searchText);
   const qualifier = parseSearch(state.searchText).qualifier;
   for (const [kind, label] of [["project", "PROJECTS"], ["epic", "EPICS"], ["tag", "TAGS"]]) {
     const container = document.getElementById(`${kind}-filters`);
@@ -1142,7 +893,7 @@ const renderSuggestions = () => {
   const { qualifier } = parseSearch(state.searchText);
   const typed = Boolean(state.searchText.trim());
   const inPanel = panelInView();
-  let options = suggestionOptions();
+  let options = suggestionOptions(state.searchText, facets, selectedFilters());
   if (!inPanel) options = options.slice(0, 7);
   state.options = options;
   state.selected = Math.min(state.selected, options.length - 1);

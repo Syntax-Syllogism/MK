@@ -25,8 +25,8 @@ in `docs/`, so use a scratch task folder while you develop. Otherwise MK will
 show these pages as cards.
 
 There is no frontend build step. [`main.go`](https://github.com/Syntax-Syllogism/MK/blob/master/main.go)
-embeds the page and its script at compile time. Restart `go run .` after you
-edit either file. Only task files
+embeds the page, its stylesheet and its scripts at compile time. Restart `go run .`
+after you edit any of them. Only task files
 and `.kanban.yml` are watched live.
 
 The shared Syntax & Syllogism stylesheet and fonts in `ui/` are copied from the
@@ -47,13 +47,34 @@ The web board is served with a `Content-Security-Policy` and
 `X-Frame-Options: DENY`. The policy is `contentSecurityPolicy` in
 [`serve.go`](https://github.com/Syntax-Syllogism/MK/blob/master/serve.go). It
 allows scripts only from the server and the one inline theme script at the top
-of `index.html`, which the policy identifies by its SHA-256 hash. So:
+of `index.html`, which the policy identifies by its SHA-256 hash. Styles come
+only from the server. So:
 
 - Don't add inline event handlers (`onclick`, `oninput`, and so on) or inline
   scripts to `index.html`. The browser blocks them. Attach listeners in
   `board.js` instead.
+- Don't add a `<style>` block or a `style=` attribute, in `index.html` or in
+  markup a script writes. Put the rule in `board.css`. Setting `element.style`
+  from a script is allowed.
 - If you change the theme script, update the `sha256-` value in the policy too.
   `TestIndexSecurityHeaders` in `main_test.go` fails until the two match.
+
+## Page scripts
+
+The web board has no build step, framework or bundler. `index.html` loads plain
+scripts, which share one global scope:
+
+| File | Holds |
+| --- | --- |
+| `search.js` | Text search, filter facets and suggestions |
+| `markdown.js` | HTML escaping and the card preview's Markdown renderer |
+| `table.js` | Table sorting and relative dates |
+| `board.js` | Page state, rendering and event listeners; loaded last |
+
+The first three touch neither the DOM nor the page state, and end with a guarded
+`module.exports` so `board.test.cjs` can import them. Its page tests run every
+script in the order `index.html` loads them. A new file goes in `index.html`, the
+`go:embed` line in `main.go` and `pageAssets` in `serve.go`.
 
 ## Automated checks
 
@@ -71,15 +92,17 @@ quarantined tests in a separate step that cannot fail the build. Plain
 maintained by `ss-maint bot`; edit it by hand only to release a test you fixed.
 
 CI also runs `go mod tidy` and fails if it changes `go.mod` or `go.sum`. The
-release workflow runs `bash scripts/go-test.sh`, so it skips the same tests.
+release workflow runs `bash scripts/go-test.sh`, so it skips the same tests. It
+also runs the web tests and the shared UI drift check, as CI does.
 
 The test files cover these areas:
 
 - `internal/board/*_test.go`: parsing, config, writes, batches, guarded restores,
   snapshots, watching, ordering, filters, and dependencies.
 - `internal/gitlog/*_test.go`: commit dates from Git history, the cache keyed by
-  `HEAD`, reads that don't wait for Git, remembered failures, and folders outside
-  a repository.
+  `HEAD`, incremental reads after new commits and full reads after a merge or a
+  history rewrite, reads that don't wait for Git, remembered failures, and folders
+  outside a repository.
 - `main_test.go`: the HTTP handlers and SSE, including error mapping, the
   CONFLICT and OTHER write guards, `lastCommit` on `/api/board`, and the page's
   security headers.
@@ -174,7 +197,8 @@ Change `test-work-items/` only to add or change a QA scenario on purpose.
 - `internal/gitlog/`: Git commit dates for the web table's Latest commit column.
   It stays outside `internal/board`, so the store never runs Git. See
   [Board store](board-store.md#git-commit-dates).
-- `index.html` and `board.js` hold the web board, and `board.test.cjs` tests its script.
+- `index.html`, `board.css` and the [page scripts](#page-scripts) hold the web
+  board, and `board.test.cjs` tests the scripts.
 - `ui/`: the shared stylesheet and fonts, served at `/ui/`. `scripts/sync-ui.sh`
   updates them.
 - `docs/`: this documentation. It is also the site source for

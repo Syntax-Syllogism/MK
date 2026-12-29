@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-29
+
+### Changed
+
+- Cleaned up technical debt in the web, history, and store code
+
+### Fixed
+
+- Code in previews is now shown literally
+- Corrected the documented CI platform support for the 0.4.4 release
+
 ## [0.7.1] - 2026-12-24
 
 ### Changed
@@ -69,7 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - MIT license
 - Web request tests and dependency-free JavaScript tests
-- CI runs Go checks on Linux, macOS, and Windows, with race detection on Linux
+- CI runs Go checks on Linux and Windows, with race detection on Linux
 - Release builds run vet and tests using the toolchain specified in `go.mod`
 
 ### Changed

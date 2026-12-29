@@ -31,7 +31,9 @@ archived filenames. Consumers can modify them without changing the store. `Scan`
 and `Apply` serialize their I/O; a separate read/write lock protects state.
 
 `Scan()` reads regular top-level `.md` files in filename order. Unreadable
-files are logged and skipped. Malformed typed frontmatter produces a task with
+files are logged and skipped. A parse error is logged when it first appears or
+its text changes, and again after the file recovers, so unchanged errors do not
+repeat on every rescan. Malformed typed frontmatter produces a task with
 `ParseError` and its real body, so the card remains visible. `ParseTask(path)`
 can also be used directly. Conflict detection takes precedence over YAML parsing.
 Each task carries the SHA-256 hash of the same bytes used to parse it.
@@ -152,7 +154,7 @@ doesn't decide which column a task is in: `/api/board` supplies each task's
   selected chips plus one for a nonblank query; `Visible` tests a task.
   `Query` ANDs whitespace-separated terms using fuzzy `Title` or `Heading`
   matches, or substrings in metadata/body; the web leaves it empty and runs its
-  own copy of these rules, `matchesText` in `board.js`, so change both together.
+  own copy of these rules, `matchesText` in `search.js`, so change both together.
   `Score` sums each term's best `Title` or `Heading` match, and `MatchesQuery` accepts a
   cached lowercase body for the terminal consumer. `NoEpic` (`NO EPIC`) matches
   empty epic. `Facets` returns sorted unique values, omitting empty projects.
@@ -187,15 +189,22 @@ Watcher termination is monitored alongside the HTTP server and causes
 `internal/gitlog` supplies the `lastCommit` field of `/api/board`. It is not
 part of `board.Store`, so the store and the TUI never run Git.
 
-- `LastCommits(ctx, dir)` runs one `git log` for the task folder
-  (`--name-only -z --relative --no-renames`). It keeps the first, newest
-  committer date it sees for each file name. Paths that contain `/` are dropped.
-- `Cache` (created by `NewCache` in `serve.go`) holds the last map read.
-  `Cache.Get` returns it at once and never waits for Git. It also starts a
-  background refresh, unless one is already running.
-- A refresh runs `git rev-parse HEAD` and reads the history again only when
-  `HEAD` has changed. It has a 5-second timeout. A new commit therefore shows up
-  on a fetch made after the refresh that found it.
+- `Cache` (created by `NewCache` in `serve.go`) is the only way history is
+  read. It holds the last map read. `Cache.Get` returns it at once and never
+  waits for Git. It also starts a background refresh, unless one is already
+  running.
+- A refresh runs `git rev-parse HEAD` and reads history only when `HEAD` has
+  changed. A read runs `git log` for the task folder
+  (`--name-only -z --relative --no-renames`) and keeps, for each file name, the
+  committer date of the first commit Git lists for it. Paths that contain `/`
+  are dropped.
+- If the commit read last is an ancestor of the new `HEAD` and no commit since
+  it is a merge, only those commits are read, and their dates replace the ones
+  in the map, even when earlier. Otherwise, as after a merge, a rebase, a reset
+  or a switch to another branch, the whole history is read again.
+- `git rev-parse` and the two checks for that have a 5-second timeout. A history read
+  has 2 minutes, so the first read of a large repository can finish. A new
+  commit therefore shows up on a fetch made after the refresh that found it.
 - `serve.go` calls `Get` once at startup so the first page load usually has
   dates. Until a read succeeds, tasks omit `lastCommit`.
 - Failures never fail the request. The dates are cleared only when the folder is
@@ -207,6 +216,7 @@ part of `board.Store`, so the store and the TUI never run Git.
   same. It is tried again if `HEAD` moves away and back. A failed
   `git rev-parse HEAD` is tried again on a later fetch, still in the
   background.
-- The first error is logged, except for a Git exit status of 1.
+- Every failed history read is logged. A failed `HEAD` lookup is logged only
+  the first time, and not at all for a Git exit status of 1.
 - The fsnotify watcher covers only the task folder, not `.git`, so a commit alone
   sends no SSE `update`. The browser sees the new date after its next fetch.

@@ -210,3 +210,51 @@ func TestStoreConcurrentAccess(t *testing.T) {
 		t.Fatalf("stale final snapshot: %+v", task)
 	}
 }
+
+func TestParseErrorsAreLoggedOnChange(t *testing.T) {
+	// With no config, Open also writes one from what it reads.
+	for _, config := range []string{"columns: [TODO]\n", ""} {
+		dir := t.TempDir()
+		if config != "" {
+			writeTaskFile(t, dir, ConfigFileName, config)
+		}
+		writeTaskFile(t, dir, "bad.md", "---\nstatus: TODO\norder: soon\n---\nbody")
+		var logged []string
+		s, err := Open(dir, Options{Logf: func(format string, args ...any) {
+			if message := fmt.Sprintf(format, args...); strings.HasPrefix(message, "Error parsing ") {
+				logged = append(logged, message)
+			}
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rescan := func(want int) {
+			t.Helper()
+			for range 2 {
+				if err := s.Scan(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(logged) != want {
+				t.Fatalf("config %q: logged %d parse errors, want %d: %q", config, len(logged), want, logged)
+			}
+		}
+		rescan(1)
+
+		// A different error for the same file is news.
+		writeTaskFile(t, dir, "bad.md", "---\nstatus: [\n---\nbody")
+		rescan(2)
+
+		// So is the same error once the file has recovered, or has been away.
+		writeTaskFile(t, dir, "bad.md", "---\nstatus: TODO\n---\nbody")
+		rescan(2)
+		writeTaskFile(t, dir, "bad.md", "---\nstatus: [\n---\nbody")
+		rescan(3)
+		if err := os.Remove(filepath.Join(dir, "bad.md")); err != nil {
+			t.Fatal(err)
+		}
+		rescan(3)
+		writeTaskFile(t, dir, "bad.md", "---\nstatus: [\n---\nbody")
+		rescan(4)
+	}
+}

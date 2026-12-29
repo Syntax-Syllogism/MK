@@ -25,14 +25,17 @@ type Store struct {
 	opts Options
 	mu   sync.RWMutex
 	// Serialize file reads/writes so a scan cannot replace a newer Apply result.
-	ioMu       sync.Mutex
+	ioMu sync.Mutex
+	// The last error logged for each file that failed to parse. Guarded by ioMu.
+	parseErrors map[string]string
 	tasks      []Task
 	columns    []string
 	archiveDir string
 	archived   map[string]bool
 }
 
-// Open creates the task directory, scans it, and bootstraps then loads its config.
+// Open creates the task directory, reads its tasks, and bootstraps then loads
+// its config.
 func Open(dir string, opts Options) (*Store, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -42,7 +45,9 @@ func Open(dir string, opts Options) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{dir: abs, opts: opts}
-	if err := s.Scan(); err != nil {
+	// Nothing else holds the store yet, so no locking is needed. The tasks come
+	// first: a new config takes its columns from their statuses.
+	if s.tasks, err = s.readTasks(); err != nil {
 		s.logf("Initial scan error: %v", err)
 	}
 	if err := s.bootstrapIfAbsent(); err != nil {
@@ -51,7 +56,8 @@ func Open(dir string, opts Options) (*Store, error) {
 	if err := s.ReloadConfig(); err != nil {
 		s.logf("Config load error: %v", err)
 	}
-	if err := s.Scan(); err != nil {
+	// The config names the archive directory, so this follows it.
+	if s.archived, err = s.scanArchived(); err != nil {
 		s.logf("Archive scan error: %v", err)
 	}
 	return s, nil
@@ -125,18 +131,27 @@ func (s *Store) readTasks() ([]Task, error) {
 	}
 
 	var newTasks []Task
+	// Rebuilt on each read, so a file that recovers or goes away is forgotten.
+	parseErrors := make(map[string]string)
+	report := func(name, message string) {
+		parseErrors[name] = message
+		if s.parseErrors[name] != message {
+			s.logf("Error parsing %s: %s", name, message)
+		}
+	}
 	for _, f := range files {
 		if f.Type().IsRegular() && strings.HasSuffix(f.Name(), ".md") {
 			task, err := ParseTask(filepath.Join(s.dir, f.Name()))
 			if err != nil {
-				s.logf("Error parsing %s: %v", f.Name(), err)
+				report(f.Name(), err.Error())
 				continue
 			}
 			if task.ParseError != "" {
-				s.logf("Error parsing %s: %s", f.Name(), task.ParseError)
+				report(f.Name(), task.ParseError)
 			}
 			newTasks = append(newTasks, task)
 		}
 	}
+	s.parseErrors = parseErrors
 	return newTasks, nil
 }

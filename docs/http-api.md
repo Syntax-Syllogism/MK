@@ -20,6 +20,7 @@ These endpoints have no authentication. See
 | `POST` | `/api/drop` | Move a task relative to a visible neighbour. |
 | `GET` | `/api/events` | Server-Sent Events stream of changes. |
 | `GET` | `/` | The web board page. |
+| `GET`, `HEAD` | `/board.css`, `/search.js`, `/markdown.js`, `/table.js`, `/board.js` | The page's stylesheet and scripts. Other methods get `405`. |
 
 Pages are sent with a `Content-Security-Policy` that loads resources only from
 the same server, apart from `data:` images, and with `X-Frame-Options: DENY`, so
@@ -84,11 +85,12 @@ snapshot of the task folder.
 `GET /api/board` never waits for Git. It returns the commit dates read so far and
 starts a new read in the background, so a new commit appears in a response sent
 after that read finishes, not necessarily the next one. Shortly after startup,
-`lastCommit` can be missing until the first read is done. A read can time out,
-as can happen in a large repository, and is not retried while `HEAD` stays the
-same. If it was the first read, `lastCommit` stays missing. After an earlier
-successful read, the dates from that read are still sent. A commit does not send
-an `/api/events` message by itself.
+`lastCommit` can be missing until the first read is done. Later reads cover only
+the new commits, unless history was rewritten. A read that fails, or takes more
+than 2 minutes, is logged and not retried while `HEAD` stays the same. If it was
+the first read, `lastCommit` stays missing. After an earlier successful read,
+the dates from that read are still sent. A commit does not send an `/api/events`
+message by itself.
 
 A file that contains Git conflict markers has `status` set to `CONFLICT`. See
 [Special cards](web-ui.md#special-cards).

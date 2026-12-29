@@ -3,9 +3,12 @@ package gitlog
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -36,7 +39,7 @@ func fresh(t *testing.T, c *Cache) map[string]time.Time {
 	return dates
 }
 
-func TestLastCommitsAndHeadCache(t *testing.T) {
+func TestCacheReadsHistoryOncePerHead(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("Git unavailable:", err)
 	}
@@ -74,9 +77,16 @@ func TestLastCommitsAndHeadCache(t *testing.T) {
 	}
 
 	git("", "init")
-	dates, err := LastCommits(ctx, dir)
-	if err != nil || len(dates) != 0 {
-		t.Fatalf("unborn repo: dates = %v, error = %v", dates, err)
+	cache := NewCache(dir, t.Logf)
+	logCalls := 0
+	cache.run = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] == "log" && args[1] != "-1" { // -1 asks whether HEAD is unborn
+			logCalls++
+		}
+		return runGit(ctx, dir, args...)
+	}
+	if dates := fresh(t, cache); len(dates) != 0 {
+		t.Fatalf("unborn repo: dates = %v", dates)
 	}
 	const first = "2025-01-01T00:00:00Z"
 	const second = "2026-01-01T00:00:00Z"
@@ -90,22 +100,14 @@ func TestLastCommitsAndHeadCache(t *testing.T) {
 	commit(second)
 	write("untracked.md", "new")
 
-	dates, err = LastCommits(ctx, dir)
-	if err != nil || len(dates) != 3 {
-		t.Fatalf("dates = %v, error = %v", dates, err)
+	dates := fresh(t, cache)
+	if len(dates) != 3 {
+		t.Fatalf("dates = %v", dates)
 	}
 	assertDate(dates, "a.md", second)
 	assertDate(dates, "b.md", second)
 	assertDate(dates, "café.md", first)
 
-	cache := NewCache(dir, t.Logf)
-	logCalls := 0
-	cache.run = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
-		if args[0] == "log" {
-			logCalls++
-		}
-		return runGit(ctx, dir, args...)
-	}
 	assertDate(fresh(t, cache), "b.md", second)
 	assertDate(fresh(t, cache), "b.md", second)
 	if logCalls != 1 {
@@ -124,10 +126,132 @@ func TestLastCommitsAndHeadCache(t *testing.T) {
 	}
 }
 
-func TestLastCommitsOutsideRepo(t *testing.T) {
-	dates, err := LastCommits(context.Background(), t.TempDir())
-	if err != nil || len(dates) != 0 {
-		t.Fatalf("dates = %v, error = %v", dates, err)
+func TestCacheOutsideRepo(t *testing.T) {
+	cache := NewCache(t.TempDir(), t.Logf)
+	if dates := fresh(t, cache); len(dates) != 0 {
+		t.Fatalf("dates = %v", dates)
+	}
+}
+
+func TestCacheReadsIncrementallyAndAfterRewrite(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git unavailable:", err)
+	}
+	dir := t.TempDir()
+	git := func(date string, args ...string) string {
+		t.Helper()
+		args = append([]string{"-c", "user.name=MK test", "-c", "user.email=mk@example.test", "-c", "commit.gpgSign=false"}, args...)
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(date string, files map[string]string) string {
+		t.Helper()
+		for name, contents := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git(date, "add", ".")
+		git(date, "commit", "-m", "Update tasks")
+		return git("", "rev-parse", "HEAD")
+	}
+	const (
+		first  = "2025-01-01T00:00:00Z"
+		second = "2025-06-01T00:00:00Z"
+		third  = "2026-01-01T00:00:00Z"
+		fourth = "2026-02-01T00:00:00Z"
+	)
+
+	git("", "init")
+	git("", "symbolic-ref", "HEAD", "refs/heads/work")
+	cache := NewCache(dir, t.Logf)
+	var reads []string // what each history read covered
+	cache.run = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] == "log" {
+			reads = append(reads, args[len(args)-3])
+		}
+		return runGit(ctx, dir, args...)
+	}
+	check := func(wantRead string, want map[string]string) {
+		t.Helper()
+		reads = nil
+		dates := fresh(t, cache)
+		if !slices.Equal(reads, []string{wantRead}) {
+			t.Fatalf("history reads = %q, want %q", reads, wantRead)
+		}
+		got := map[string]string{}
+		for name, date := range dates {
+			got[name] = date.UTC().Format(time.RFC3339)
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("dates = %v, want %v", got, want)
+		}
+		full := fresh(t, NewCache(dir, t.Logf))
+		if !maps.EqualFunc(dates, full, time.Time.Equal) {
+			t.Fatalf("dates = %v, a full read gives %v", dates, full)
+		}
+	}
+
+	base := commit(first, map[string]string{"a.md": "a", "b.md": "1\n2\n3\n4\n5\n"})
+	check(base, map[string]string{"a.md": first, "b.md": first})
+
+	head := commit(third, map[string]string{"b.md": "one\n2\n3\n4\n5\n"})
+	check(base+".."+head, map[string]string{"a.md": first, "b.md": third})
+
+	// A merged branch brings in a commit older than one already read.
+	git("", "checkout", "-b", "side", base)
+	commit(second, map[string]string{"b.md": "1\n2\n3\n4\nfive\n", "c.md": "c"})
+	git("", "checkout", "work")
+	git(fourth, "merge", "--no-ff", "-m", "Merge side", "side")
+	merged := git("", "rev-parse", "HEAD")
+	check(merged, map[string]string{"a.md": first, "b.md": third, "c.md": second})
+
+	// A descendant dated before its parents still replaces their date.
+	backdated := commit(first, map[string]string{"b.md": "backdated\n"})
+	check(merged+".."+backdated, map[string]string{"a.md": first, "b.md": first, "c.md": second})
+
+	// A reset drops those commits, so their dates must go too.
+	git("", "reset", "--hard", base)
+	rewritten := commit(second, map[string]string{"d.md": "d"})
+	check(rewritten, map[string]string{"a.md": first, "b.md": first, "d.md": second})
+
+	// An amend replaces the commit that was read last.
+	git(first, "commit", "--amend", "--reset-author", "--no-edit")
+	amended := git("", "rev-parse", "HEAD")
+	check(amended, map[string]string{"a.md": first, "b.md": first, "d.md": first})
+}
+
+func TestCacheGivesHistoryReadsLonger(t *testing.T) {
+	repo := &fakeRepo{head: "one"}
+	cache := NewCache(t.TempDir(), t.Logf)
+	cache.run = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		deadline, ok := ctx.Deadline()
+		if long := time.Until(deadline) > lookupTimeout; !ok || long != (args[0] == "log") {
+			t.Errorf("git %s: deadline in %v", args[0], time.Until(deadline))
+		}
+		return repo.run(ctx, dir, args...)
+	}
+	fresh(t, cache)
+}
+
+func TestCacheLogsEachFailedHistoryRead(t *testing.T) {
+	repo := &fakeRepo{head: "one", historyErr: context.DeadlineExceeded}
+	warnings := 0
+	cache := NewCache(t.TempDir(), func(string, ...any) { warnings++ })
+	cache.run = repo.run
+	for i, head := range []string{"one", "two", "three"} {
+		repo.head = head
+		fresh(t, cache)
+		fresh(t, cache) // the same HEAD is not read, or logged, again
+		if warnings != i+1 {
+			t.Fatalf("warnings at %s = %d, want %d", head, warnings, i+1)
+		}
 	}
 }
 
@@ -162,8 +286,12 @@ type fakeRepo struct {
 }
 
 func (f *fakeRepo) run(_ context.Context, _ string, args ...string) ([]byte, error) {
-	if args[0] == "rev-parse" {
+	switch args[0] {
+	case "rev-parse":
 		return []byte("true\n" + f.head + "\n"), nil
+	case "merge-base":
+		// Every HEAD is unrelated to the last, so each read is a full one.
+		return nil, errors.New("not an ancestor")
 	}
 	f.logCalls++
 	if f.historyErr != nil {

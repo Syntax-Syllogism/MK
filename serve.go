@@ -106,7 +106,9 @@ func (s *server) handler(host string, port int) http.Handler {
 	mux.HandleFunc("/api/update", s.handleUpdate)
 	mux.HandleFunc("/api/drop", s.handleDrop)
 	mux.HandleFunc("/api/events", s.handleEvents)
-	mux.HandleFunc("/board.js", serveBoardScript)
+	for name, contentType := range pageAssets {
+		mux.HandleFunc("/"+name, servePageAsset(name, contentType))
+	}
 	mux.HandleFunc("/ui/", serveUI)
 	mux.HandleFunc("/", serveIndex)
 
@@ -138,7 +140,7 @@ func (s *server) handler(host string, port int) http.Handler {
 // paint; TestIndexSecurityHeaders fails when the two disagree.
 const contentSecurityPolicy = "default-src 'self'; " +
 	"script-src 'self' 'sha256-OiszCPcAhfARPmScETAPrAWUGbP73+dsRI7cbVhefic='; " +
-	"style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
+	"style-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
 
 const maxUpdateBytes = 1 << 20
 
@@ -369,8 +371,26 @@ func serveIndex(w http.ResponseWriter, r *http.Request) {
 	serveEmbedded(w, r, "index.html", "text/html; charset=utf-8")
 }
 
-func serveBoardScript(w http.ResponseWriter, r *http.Request) {
-	serveEmbedded(w, r, "board.js", "text/javascript; charset=utf-8")
+const scriptType = "text/javascript; charset=utf-8"
+
+// pageAssets are the embedded files index.html loads, apart from /ui/.
+var pageAssets = map[string]string{
+	"board.css":   "text/css; charset=utf-8",
+	"search.js":   scriptType,
+	"markdown.js": scriptType,
+	"table.js":    scriptType,
+	"board.js":    scriptType,
+}
+
+func servePageAsset(name, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		serveEmbedded(w, r, name, contentType)
+	}
 }
 
 // uiTypes lists what /ui/ serves: the shared S&S stylesheet, its fonts and

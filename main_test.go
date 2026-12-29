@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -794,6 +795,51 @@ func TestWebServesSharedUI(t *testing.T) {
 	}
 }
 
+func TestWebServesPageAssets(t *testing.T) {
+	handler := (&server{}).handler("127.0.0.1", 8080)
+	page, err := indexHTML.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loaded []string
+	for _, match := range regexp.MustCompile(`(?:src|href)="/([^"/]+)"`).FindAllStringSubmatch(string(page), -1) {
+		loaded = append(loaded, match[1])
+	}
+	// Scripts share one global scope, so board.js must follow what it uses.
+	want := []string{"board.css", "search.js", "markdown.js", "table.js", "board.js"}
+	if !slices.Equal(loaded, want) {
+		t.Fatalf("index.html loads %q, want %q", loaded, want)
+	}
+	for _, name := range want {
+		t.Run(name, func(t *testing.T) {
+			serve := func(method, etag string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, "http://127.0.0.1:8080/"+name, nil)
+				req.Header.Set("If-None-Match", etag)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				return rec
+			}
+			rec := serve(http.MethodGet, "")
+			contentType := "text/javascript; charset=utf-8"
+			if strings.HasSuffix(name, ".css") {
+				contentType = "text/css; charset=utf-8"
+			}
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != contentType || rec.Body.Len() == 0 {
+				t.Fatalf("GET: %d %v, %d bytes", rec.Code, rec.Header(), rec.Body.Len())
+			}
+			if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("Cache-Control") != "private, no-cache" {
+				t.Fatalf("headers: %v", rec.Header())
+			}
+			if cached := serve(http.MethodGet, rec.Header().Get("ETag")); cached.Code != http.StatusNotModified {
+				t.Fatalf("revalidation: %d", cached.Code)
+			}
+			if post := serve(http.MethodPost, ""); post.Code != http.StatusMethodNotAllowed || post.Header().Get("Allow") != "GET, HEAD" {
+				t.Fatalf("POST: %d %v", post.Code, post.Header())
+			}
+		})
+	}
+}
+
 func TestIndexLoadsNoRemoteAssets(t *testing.T) {
 	data, err := indexHTML.ReadFile("index.html")
 	if err != nil {
@@ -828,7 +874,7 @@ func TestIndexSecurityHeaders(t *testing.T) {
 	want := []string{
 		"default-src 'self'",
 		"script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'",
-		"style-src 'self' 'unsafe-inline'",
+		"style-src 'self'",
 		"img-src 'self' data:",
 		"frame-ancestors 'none'",
 	}
@@ -838,6 +884,20 @@ func TestIndexSecurityHeaders(t *testing.T) {
 	// The policy would block an inline handler attribute without an error here.
 	if handlers := regexp.MustCompile(`<[^>]*\son[a-z]+=`).FindAllString(page, -1); handlers != nil {
 		t.Errorf("index.html has inline event handlers: %q", handlers)
+	}
+	// Likewise inline styles.
+	if styles := regexp.MustCompile(`<style|<[^>]*\sstyle=`).FindAllString(page, -1); styles != nil {
+		t.Errorf("index.html has inline styles: %q", styles)
+	}
+	// The scripts write markup too, and the policy covers what they write.
+	for name := range pageAssets {
+		data, err := indexHTML.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if regexp.MustCompile(`<style|\sstyle=|setAttribute\(\s*["']style`).Match(data) {
+			t.Errorf("%s writes inline styles", name)
+		}
 	}
 }
 
